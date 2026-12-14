@@ -90,9 +90,9 @@
     if (Math.random() < 0.5) {
       const a = ri(210, 890), b = ri(21, 89);
       const ea = Math.round(a / 100) * 100, eb = Math.round(b / 10) * 10, e = ea * eb;
-      const o = mc(num(e), [num(e / 10), num(e * 10), num(ea + eb)]);
       return {
-        prompt: `Which is the best estimate of ${a} ${X} ${b}?`, ...o,
+        prompt: `Estimate ${a} ${X} ${b}. Round to friendly numbers first. <span class="muted">(Don't find the exact answer.)</span>`,
+        kind: "num", answer: e, range: [Math.min(e, a * b * 0.6), Math.max(e, a * b * 1.6)], anyText: `about ${num(e)}`,
         hint: `Round ${a} to the nearest hundred and ${b} to the nearest ten.`,
         steps: [`${a} ≈ ${ea} and ${b} ≈ ${eb}`, `${ea} ${X} ${eb} = <b>${num(e)}</b>`],
       };
@@ -100,9 +100,9 @@
     const dv = ri(21, 48), q = ri(18, 95), n = dv * q + ri(0, dv - 1);
     const ed = Math.round(dv / 10) * 10;
     const eq = Math.round(n / ed / 10) * 10 || 10;
-    const o = mc(String(eq), [String(eq * 10), String(Math.max(1, eq / 10)), String(eq + 100)]);
     return {
-      prompt: `About how much is ${num(n)} ${D} ${dv}?`, ...o,
+      prompt: `Estimate ${num(n)} ${D} ${dv}. Use friendly numbers. <span class="muted">(Don't find the exact answer.)</span>`,
+      kind: "num", answer: eq, range: [Math.min(eq, (n / dv) * 0.6), Math.max(eq, (n / dv) * 1.6)], anyText: `about ${eq}`,
       hint: `Round ${dv} to a friendly ten (${ed}). Then ask: ${ed} ${X} what is close to ${num(n)}?`,
       steps: [`${dv} ≈ ${ed}`, `${ed} ${X} ${eq} = ${num(ed * eq)}, which is close to ${num(n)}.`, `Best estimate: <b>${eq}</b>`],
     };

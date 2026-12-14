@@ -95,19 +95,20 @@
       // which is NOT equal
       const right = [`(${l} ${X} ${w}) ${X} ${h}`, `${l} ${X} (${w} ${X} ${h})`, `${h} ${X} ${l * w}`, `${w} ${X} ${h} ${X} ${l}`];
       const wrong = pick([`${l} + ${w} + ${h}`, `(${l} ${X} ${w}) + ${h}`, `${l} ${X} ${w} ${X} ${h + 1}`]);
-      const o = mc(wrong, U.shuffle(right).slice(0, 3));
+      const kid = U.name();
       return {
-        prompt: `Which expression does <b>NOT</b> give the volume of this prism?`, visual: vis, ...o,
+        prompt: `${kid} wrote <span class="expr">${wrong}</span> for the volume of this prism. That's not right. Write a correct expression for the volume. <span class="muted">(Use the edge lengths. You don't have to work it out.)</span>`, visual: vis,
+        ...U.expr(U.pick(right), l * w * h, [h]),
         hint: `Volume needs all three edge lengths <i>multiplied</i>. Grouping and order can change. Adding cannot.`,
-        steps: [`All the correct expressions multiply ${l}, ${w} and ${h} in some order or grouping, which always gives ${l * w * h}.`, `<b>${wrong}</b> does something different, so it is not the volume.`],
+        steps: [`${wrong} is not ${l * w * h}, so it can't be the volume.`, `Any expression that multiplies ${l}, ${w} and ${h} works, like <b>(${l} ${X} ${w}) ${X} ${h}</b> = ${l * w * h}.`],
       };
     }
     const correct = pick([`(${l} ${X} ${w}) ${X} ${h}`, `${l * w} ${X} ${h}`, `${h} ${X} (${l} ${X} ${w})`]);
-    const o = mc(correct, [`${l} + ${w} + ${h}`, `${l} ${X} ${w}`, `(${l} ${X} ${w}) + ${h}`, `${l} ${X} ${w} + ${w} ${X} ${h}`]);
     return {
-      prompt: `Which expression represents the volume of this prism?`, visual: vis, ...o,
+      prompt: `Write an expression for the volume of this prism. <span class="muted">(Show the multiplication. You don't have to work it out.)</span>`, visual: vis,
+      ...U.expr(correct, l * w * h, [h]),
       hint: `Think of one layer (${l} by ${w}) and then how many layers are stacked.`,
-      steps: [`One layer = ${l} ${X} ${w} = ${l * w} cubes.`, `There are ${h} layers, so the volume is (${l} ${X} ${w}) ${X} ${h} = ${l * w * h}.`, `The correct choice is <b>${correct}</b>.`],
+      steps: [`One layer = ${l} ${X} ${w} = ${l * w} cubes.`, `There are ${h} layers, so the volume is <b>(${l} ${X} ${w}) ${X} ${h}</b> = ${l * w * h}.`],
     };
   };
 

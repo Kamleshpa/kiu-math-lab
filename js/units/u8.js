@@ -48,9 +48,9 @@
         [`Divide the sum of ${a * c} and ${b * c} by ${c}.`, `(${a * c} + ${b * c}) ${D} ${c}`, [`${a * c} + ${b * c} ${D} ${c}`, `${c} ${D} (${a * c} + ${b * c})`, `(${a * c} ${D} ${c}) + ${b * c}`]],
         [`Triple the difference of ${Math.max(a, b)} and ${Math.min(a, b)}.`, `3 ${X} (${Math.max(a, b)} &minus; ${Math.min(a, b)})`, [`3 ${X} ${Math.max(a, b)} &minus; ${Math.min(a, b)}`, `(3 ${X} ${Math.max(a, b)}) + ${Math.min(a, b)}`, `${Math.max(a, b)} &minus; 3 ${X} ${Math.min(a, b)}`]],
       ];
-      const [w, right, wrong] = pick(forms);
-      const o = mc(right, wrong);
-      return { prompt: `Which expression matches the words?<br><span class="story">${w}</span>`, ...o, hint: `When something must happen first, it needs parentheses.`, steps: [`The words say what to do first, and parentheses show that.`, `<b>${right}</b>`] };
+      const [w, right] = pick(forms);
+      const val = U.evalExpr(U.strip(right));
+      return { prompt: `Write an expression that matches the words. <span class="muted">(Don't work it out. Use parentheses if something happens first.)</span><br><span class="story">${w}</span>`, ...U.expr(right, val.v), hint: `When something must happen first, it needs parentheses.`, steps: [`The words say what to do first, and parentheses show that.`, `<b>${right}</b>`] };
     }
     if (t === "times") {
       const k = ri(2, 9), a = ri(1000, 29999), b = ri(100, 999);
@@ -59,9 +59,9 @@
         steps: [`${num(a)} + ${b} is one amount. Multiplying it by ${k} makes it <b>${k}</b> times as large.`] };
     }
     const a = ri(20, 90), b = ri(2, 9), c = ri(2, 9);
-    const choices = ["the first expression", "the second expression", "they are equal"];
     const v1 = (a + b) * c, v2 = a + b * c;
-    return { prompt: `Without calculating every step, which is greater?<br><span class="expr">(${a} + ${b}) ${X} ${c} &nbsp; or &nbsp; ${a} + ${b} ${X} ${c}</span>`, kind: "mc", choices, answer: v1 > v2 ? 0 : v1 < v2 ? 1 : 2,
+    const first = (s) => /(first|1st|^1$|^\(|left)/.test(s) && !/(second|2nd|right|equal|same)/.test(s);
+    return { prompt: `Without calculating every step, which is greater: the <b>first</b> or the <b>second</b> expression?<br><span class="expr">(${a} + ${b}) ${X} ${c} &nbsp; or &nbsp; ${a} + ${b} ${X} ${c}</span>`, ...U.word("The first expression", first),
       hint: `In the first one, all of ${a} gets multiplied by ${c}. In the second, only ${b} does.`,
       steps: [`(${a} + ${b}) ${X} ${c} = ${v1}`, `${a} + ${b} ${X} ${c} = ${v2}`, `<b>${v1 > v2 ? "The first expression" : "The second expression"}</b> is greater.`] };
   };

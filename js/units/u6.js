@@ -173,9 +173,8 @@
       const w1 = ri(1, 5), w2 = ri(1, 5), p = pick(pool), q = pick(pool);
       const sum = U.val(add(R(w1 * p[1] + p[0], p[1]), R(w2 * q[1] + q[0], q[1])));
       const near = Math.round(sum);
-      const o = mc(String(near), [String(near - 1), String(near + 1), String(w1 + w2)]);
       return {
-        prompt: `Estimate: ${U.mixed(w1, p[0], p[1])} + ${U.mixed(w2, q[0], q[1])} is closest to which whole number?`, ...o,
+        prompt: `Estimate: ${U.mixed(w1, p[0], p[1])} + ${U.mixed(w2, q[0], q[1])} is closest to which whole number?`, kind: "num", answer: near,
         hint: `Round each mixed number to the nearest whole first. Is each fraction more or less than ${f(1, 2)}?`,
         steps: [`${U.mixed(w1, p[0], p[1])} ≈ ${p[0] / p[1] >= 0.5 ? w1 + 1 : w1}, ${U.mixed(w2, q[0], q[1])} ≈ ${q[0] / q[1] >= 0.5 ? w2 + 1 : w2}`, `The exact sum is about ${U.num(Math.round(sum * 100) / 100)}, so the closest whole number is <b>${near}</b>.`],
       };
@@ -183,9 +182,8 @@
     let p, q;
     do { p = pick(pool); q = pick(pool); } while (Math.abs(p[0] / p[1] + q[0] / q[1] - 1) < 0.01);
     const s = p[0] / p[1] + q[0] / q[1];
-    const choices = ["more than 1", "less than 1"];
     return {
-      prompt: `Without finding the exact answer, is ${f(...p)} + ${f(...q)} more or less than 1?`, kind: "mc", choices, answer: s > 1 ? 0 : 1,
+      prompt: `Without finding the exact answer, is ${f(...p)} + ${f(...q)} more or less than 1?`, ...U.cmpWord(s > 1 ? "gt" : "lt", 1),
       hint: `Compare each fraction to ${f(1, 2)}. Two fractions bigger than ${f(1, 2)} add to more than 1.`,
       steps: [`${f(...p)} is ${p[0] / p[1] > 0.5 ? "more than" : p[0] / p[1] < 0.5 ? "less than" : "equal to"} ${f(1, 2)}; ${f(...q)} is ${q[0] / q[1] > 0.5 ? "more than" : q[0] / q[1] < 0.5 ? "less than" : "equal to"} ${f(1, 2)}.`, `The sum is <b>${s > 1 ? "more than 1" : "less than 1"}</b>.`],
     };

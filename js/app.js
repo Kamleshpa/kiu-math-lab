@@ -118,6 +118,11 @@
 
   /* ---------------- router ---------------- */
   const go = (r) => {
+    if (route === "explain" && r !== "explain" && xr && !xr.finished && xr.dirty && !confirmLeave) {
+      confirmLeave = r;
+      renderQuizLeave();
+      return;
+    }
     if (route === "quiz" && r !== "quiz" && r !== "results" && quiz && !quiz.finished && !confirmLeave) {
       confirmLeave = r;
       renderQuizLeave();
@@ -138,6 +143,7 @@
     if (name === "lesson") return renderLesson(a, b);
     if (name === "quiz") return renderQuiz();
     if (name === "results") return renderResults();
+    if (name === "explain") return renderExplain();
     if (name === "parent") return renderParent();
     renderHome();
   };
@@ -192,8 +198,13 @@
         </button>
         <button type="button" class="tcard daily" data-act="daily">
           <span class="tlabel">${icon("bolt")} Daily warm-up ${dailyDone ? `<span class="pill good">${icon("check")}Done today</span>` : ""}</span>
-          <span class="ttitle">10 mixed questions</span>
+          <span class="ttitle">5 mixed questions</span>
           <span class="tsub">Mostly from skills that need practice. Done ${st.dailyCount} time${st.dailyCount === 1 ? "" : "s"}.</span>
+        </button>
+        <button type="button" class="tcard explain" data-act="explain:home">
+          <span class="tlabel">${icon("chat")} Explain it ${st.explain && st.explain.n ? `<span class="pill good">${st.explain.n} done</span>` : `<span class="pill inclass">New</span>`}</span>
+          <span class="ttitle">Show your thinking</span>
+          <span class="tsub">3 problems. Type the answer, draw a model and explain it in words${st.focus ? ` · Unit ${MQ.unitById(st.focus).n}` : ""}.</span>
         </button>
       </section>
 
@@ -246,7 +257,7 @@
     const gymSkills = u.review ? u.skills : u.skills;
     const gym = gymSkills.map((s) => {
       const m = MQ.mastery(s.key), rec = st.skills[s.key];
-      return `<li class="grow"><span class="gname">${esc(s.name)}<span class="muted small">${rec ? `${rec.c}/${rec.a} right first try` : "No practice yet"}</span></span>${statusPill(m)}<button type="button" class="btn sm ghost" data-act="practice:${s.key}">Practice</button></li>`;
+      return `<li class="grow"><span class="gname">${esc(s.name)}<span class="muted small">${rec ? `${rec.c}/${rec.a} right first try` : "No practice yet"}</span></span><span class="pill stage s${MQ.stage(s.key)}" title="${esc(MQ.STAGES[MQ.stage(s.key)].tip)}">${MQ.STAGES[MQ.stage(s.key)].name}</span>${statusPill(m)}<button type="button" class="btn sm ghost" data-act="practice:${s.key}">Practice</button></li>`;
     }).join("");
     $("#view").innerHTML = `
       <section class="uband" style="--h:${u.hue}">
@@ -262,32 +273,57 @@
         <section class="panel"><h2>${icon("book")} Learn</h2><ol class="lessons">${lessons}</ol></section>
         <section class="panel"><h2>${icon("trophy")} Test ladder</h2><p class="muted small">Score 80% to unlock the next level. 90% earns 2 stars and 100% earns 3. Questions are new every time.</p><ol class="ladder">${ladder}</ol></section>
       </div>
-      <section class="panel"><h2>${icon("target")} Skill gym</h2><p class="muted small">10 questions on one skill. They get harder when you're right and easier when you're stuck.</p><ul class="gym">${gym}</ul></section>`;
+      ${explainPanel(u)}
+      <section class="panel"><h2>${icon("target")} Skill gym</h2><p class="muted small">6 questions on one skill. They get harder when you're right and easier when you're stuck. Every skill starts at <b>Draw it</b>. Strong explanations move it to <b>Sketch it</b>, then <b>See it</b>, where you just picture the model in your head.</p><ul class="gym">${gym}</ul></section>`;
   };
 
-  /* ---------------- QUESTION PLAYER ---------------- */
-  // mount a question; opts: { onResult(res) -> xp, onNext(), nextLabel, compact }
+  /* ---------------- QUESTION PLAYER ----------------
+     Every question: 1) type the answer  2) picture it (draw / sketch / see)  3) explain in words.
+     The answer is checked on the page; the explanation by Claude (or a self-check where Claude isn't available).
+     opts: { onResult(res) -> xp, onNext(), nextLabel, compact } ; res: { firstTry, solved, given, expl } */
+  const SYMBOLS = ["×", "÷", "/", "(", ")", "+", "−"], COMPARE = [">", "<", "="];
   const mountQuestion = (el, q, opts) => {
-    let tries = 0, done = false, sel = null, firstGiven = "";
-    const skill = MQ.skills[q.skill];
-    const isNum = q.kind === "num", isPt = q.kind === "pt";
-    const keys = isPt ? ["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", ",", "⌫"] : ["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", ".", "/", "␣", "⌫"];
-    const answerArea = q.kind === "mc"
-      ? `<div class="choices ${q.choices.length > 3 ? "" : "few"}" role="group" aria-label="Choices">${q.choices.map((c, i) => `<button type="button" class="choice" data-i="${i}"><span class="ck">${i + 1}</span><span class="ct">${c}</span></button>`).join("")}</div>`
-      : `<div class="inrow">${q.prefix ? `<span class="affix">${q.prefix}</span>` : ""}<input id="qin" class="ans" autocomplete="off" spellcheck="false" ${coarse ? 'inputmode="none"' : ""} placeholder="${isPt ? "(x, y)" : "your answer"}" aria-label="Your answer">${q.suffix ? `<span class="affix">${esc(q.suffix)}</span>` : ""}<span class="preview" aria-hidden="true"></span></div>
-         <div class="keypad ${isPt ? "pt" : ""}">${keys.map((k) => `<button type="button" class="key ${k === "⌫" ? "del" : ""}" data-k="${k}" aria-label="${k === "␣" ? "space (for mixed numbers)" : k === "⌫" ? "delete" : k}">${k === "␣" ? "space" : k}</button>`).join("")}</div>
-         ${isNum ? `<p class="muted small inhelp">Fractions: 3/4 · Mixed numbers: 2 1/3 (use space) · Decimals: 0.25</p>` : ""}`;
+    const skill = MQ.skills[q.skill], pic = MQ.pictureOf(q.skill);
+    const stage = MQ.stage(q.skill), ST = MQ.STAGES[stage];
+    const isNum = q.kind === "num";
+    const keys = q.kind === "expr" ? SYMBOLS : q.kind === "word" && /^(&gt;|&lt;|=)$/.test(q.answer) ? COMPARE : [];
+    let answerTries = 0, explTries = 0, firstGiven = "", done = false, best = -1, drawNudged = false, pad = null, padOpen = stage < 3;
+    const placeholder = q.kind === "pt" ? "(x, y)" : q.kind === "expr" ? "an expression, like (2 + 3) × 4" : q.kind === "word" ? "type your answer" : "your answer";
+    const explainLabel = stage === 3 ? "What picture do you see, and how does it give the answer?" : "Explain in words";
+    const explainHelp = stage === 3 ? `One or two sentences. Name the picture in your head (like "${pic.see.split(/[,:;(]/)[0].trim()}") and say how it gives the answer.` : stage === 2 ? "Explain your steps, and what your numbers mean." : "Explain every step, like you're teaching a friend.";
     el.innerHTML = `
-      <article class="qcard" style="--h:${skill.unit.hue}">
-        ${opts.compact ? "" : `<div class="qmeta"><span class="tag">${esc(skill.name)}</span><span class="tag lvl">Level ${q.d}</span></div>`}
+      <article class="qcard wcard stage${stage}" style="--h:${skill.unit.hue}">
+        <div class="qmeta">${opts.compact ? "" : `<span class="tag">${esc(skill.name)}</span><span class="tag lvl">Level ${q.d}</span>`}<span class="pill stage s${stage}" title="${esc(ST.tip)}">${icon(stage === 3 ? "bulb" : "chat")} ${ST.name}</span></div>
         <div class="qprompt">${q.prompt}</div>
         ${q.visual ? `<div class="qvis">${q.visual}</div>` : ""}
-        <div class="qans">${answerArea}</div>
+        <section class="xstep">
+          <h3><span class="xnum">1</span><label for="qin">Your answer</label></h3>
+          <div class="inrow">${q.prefix ? `<span class="affix">${q.prefix}</span>` : ""}<input id="qin" class="txt ans" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${placeholder}" aria-label="Your answer">${q.suffix ? `<span class="affix">${esc(q.suffix)}</span>` : ""}<span class="preview" aria-hidden="true"></span></div>
+          ${keys.length ? `<div class="symbar" aria-label="Math symbols">${keys.map((k) => `<button type="button" class="sym" data-sym="${k}">${k}</button>`).join("")}</div>` : ""}
+          ${isNum ? `<p class="muted small inhelp">Fractions: 3/4 · Mixed numbers: 2 1/3 · Decimals: 0.25</p>` : ""}
+        </section>
+        <section class="xstep">
+          <h3><span class="xnum">2</span>${stage === 1 ? "Draw it" : stage === 2 ? "Sketch it" : "See it"} ${stage === 1 ? `<span class="pill warn">Drawing needed</span>` : `<span class="muted small">(${stage === 2 ? "drawing helps" : "picture it in your head"})</span>`}</h3>
+          <p class="muted small">${icon("bulb")} ${stage === 3 ? `Close your eyes for a second and picture it. Strong mathematicians see <b>${esc(pic.see)}</b>.` : esc(pic.draw) + " Use <b>Label</b> to write on your drawing."}</p>
+          ${stage === 3 ? `<button type="button" class="btn sm ghost" data-openpad>Open the drawing pad anyway</button>` : ""}
+          <div class="xsketch" ${padOpen ? "" : "hidden"}></div>
+        </section>
+        <section class="xstep">
+          <h3><span class="xnum">3</span><label for="qtext">${explainLabel}</label></h3>
+          ${stage < 3 ? `<div class="starters" aria-label="Sentence starters">${STARTERS.map((s) => `<button type="button" class="starter" data-starter="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : `<div class="starters"><button type="button" class="starter" data-starter="I picture …">I picture …</button><button type="button" class="starter" data-starter="It shows …">It shows …</button></div>`}
+          <textarea id="qtext" class="txt xtext" rows="${stage === 3 ? 2 : 4}" maxlength="1500" placeholder="${esc(explainHelp)}"></textarea>
+          <p class="muted small xcount">${esc(explainHelp)}</p>
+        </section>
         <div class="qfb" aria-live="polite"></div>
-        <div class="qactions"><button type="button" class="btn primary big" data-check>Check</button></div>
+        <div class="qactions"><button type="button" class="btn primary big" data-check>Check my work</button></div>
       </article>`;
-    const fb = $(".qfb", el), btn = $("[data-check]", el), inp = $("#qin", el);
-    const prev = $(".preview", el);
+    const card = $(".wcard", el), fb = $(".qfb", el), btn = $("[data-check]", el), inp = $("#qin", el), txt = $("#qtext", el), prev = $(".preview", el);
+    const openPad = () => { padOpen = true; $(".xsketch", el).hidden = false; if (!pad) pad = MQ.sketch($(".xsketch", el)); const b = $("[data-openpad]", el); if (b) b.remove(); };
+    if (padOpen) pad = MQ.sketch($(".xsketch", el));
+    const ob = $("[data-openpad]", el); if (ob) ob.addEventListener("click", openPad);
+    const words = () => (txt.value.trim().match(/\S+/g) || []).length;
+    const minWords = stage === 3 ? 5 : 6;
+    txt.addEventListener("input", () => { const n = words(); $(".xcount", el).textContent = n ? `${n} word${n === 1 ? "" : "s"}${n < minWords ? " · say a little more" : ""}` : explainHelp; });
     const showPreview = () => {
       if (!prev || !isNum) return;
       const s = inp.value.trim().replace(/\$/g, "");
@@ -296,87 +332,157 @@
       else if ((m = s.match(/^(\d+)\/(\d+)$/))) prev.innerHTML = `= ${U.f(m[1], m[2])}`;
       else prev.innerHTML = "";
     };
-    if (inp) {
-      inp.addEventListener("input", showPreview);
-      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
-      $$(".key", el).forEach((k) => k.addEventListener("click", () => {
-        if (done) return;
-        const v = k.dataset.k;
-        if (v === "⌫") inp.value = inp.value.slice(0, -1);
-        else if (v === "␣") inp.value += " ";
-        else inp.value += v;
-        showPreview();
-        if (!coarse) inp.focus();
-      }));
-      if (!coarse) setTimeout(() => inp.focus({ preventScroll: true }), 30);
-    }
-    $$(".choice", el).forEach((c) => c.addEventListener("click", () => {
-      if (done) return;
-      sel = +c.dataset.i;
-      $$(".choice", el).forEach((x) => x.classList.toggle("sel", x === c));
-      sfx.tap();
+    inp.addEventListener("input", showPreview);
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); txt.focus(); } });
+    $$("[data-sym]", el).forEach((b) => b.addEventListener("mousedown", (e) => e.preventDefault()));
+    $$("[data-sym]", el).forEach((b) => b.addEventListener("click", () => {
+      if (inp.readOnly) return;
+      const k = b.dataset.sym, a = inp.selectionStart != null ? inp.selectionStart : inp.value.length;
+      const ins = /[()]/.test(k) ? k : ` ${k} `;
+      inp.value = (inp.value.slice(0, a) + ins + inp.value.slice(inp.selectionEnd != null ? inp.selectionEnd : a)).replace(/\s{2,}/g, " ");
+      inp.focus();
     }));
-    el.onkeydown = (e) => {
-      if (q.kind === "mc" && /^[1-9]$/.test(e.key) && !done) {
-        const c = $$(".choice", el)[+e.key - 1];
-        if (c) c.click();
-      } else if (e.key === "Enter" && q.kind === "mc") { e.preventDefault(); submit(); }
-    };
+    $$("[data-starter]", el).forEach((b) => b.addEventListener("click", () => {
+      if (txt.readOnly) return;
+      const s = b.dataset.starter.replace(/…/g, "").replace(/\s+$/, "") + " ";
+      const before = txt.value.replace(/\s+$/, "");
+      txt.value = before + (before ? (/[.!?]$/.test(before) ? " " : ". ") : "") + s;
+      txt.focus();
+      txt.dispatchEvent(new Event("input"));
+    }));
+    if (!coarse) setTimeout(() => inp.focus({ preventScroll: true }), 30);
+
+    const lockAnswer = () => { inp.readOnly = true; card.classList.add("ans-locked"); };
+    const lockAll = (on) => { txt.readOnly = on; card.classList.toggle("locked", on); };
     const solutionHTML = () => `
       <div class="solution">
         <p class="sol-ans">Answer: <b>${MQ.answerHTML(q)}</b></p>
         <ol class="steps">${(q.steps || []).map((s) => `<li>${s}</li>`).join("")}</ol>
+        <p class="muted small">${icon("bulb")} The picture to see: <b>${esc(pic.see)}</b>.</p>
         ${q.note ? `<p class="muted small">${q.note}</p>` : ""}
         ${aiButton()}
       </div>`;
-    const finish = (res) => {
+    const wireAI = () => {
+      const aiB = $("[data-ai]", fb);
+      if (aiB) aiB.addEventListener("click", () => runAI(fb, () => `${TUTOR}\n\nThe student is working on: ${skill.name} (${skill.unit.title}).\nProblem: ${MQ.explainPlain(q)}\nCorrect answer: ${MQ.answerText(q)}\nStudent's first answer: ${firstGiven}\nStudent's explanation: ${txt.value.slice(0, 600)}\nWorked steps the student already saw: ${(q.steps || []).map(U.strip).join(" | ")}\nThe picture/model for this skill: ${pic.see}\n\nExplain the idea a DIFFERENT way than those steps: describe the picture in words so the student can see it in their head, use an everyday example, or the same problem with smaller numbers first. If the student's answer shows a specific misconception, gently name it. End with one tiny practice question for the student to try (do not give its answer).`));
+    };
+    const finish = (res, html, cls, mood) => {
       done = true;
       const xp = opts.onResult ? opts.onResult(res) : 0;
+      lockAnswer(); lockAll(true);
+      fb.innerHTML = `<div class="fb ${cls}">${V.cubo(mood, 44)}<div>${html.replace("{XP}", xp ? ` <span class="xpgain">+${xp} XP</span>` : "")}</div></div>`;
+      wireAI();
       btn.textContent = opts.nextLabel || "Next";
       btn.classList.add("next");
-      if (inp) inp.readOnly = true;
+      btn.hidden = false;
       el.classList.add("answered");
-      return xp;
     };
+
+    const gradeExplanation = async () => {
+      explTries++;
+      lockAll(true);
+      btn.disabled = true;
+      fb.innerHTML = `<div class="fb hint">${V.cubo("think", 44)}<div><p><b>Right answer! Cubo is reading your explanation…</b></p></div></div>`;
+      const work = { answer: inp.value.trim(), text: txt.value.trim(), labels: pad ? pad.labels() : [], empty: !pad || pad.isEmpty(), attempt: explTries };
+      work.blob = work.empty ? null : await pad.toBlob();
+      let g = null, why = "";
+      const sample = aiOK ? await getSample() : null;
+      if (sample) {
+        try { g = await MQ.gradeWork(sample, q, work, stage); }
+        catch (e) {
+          if (e && e.code === "not_granted") { aiOK = false; why = "Cubo's checker is turned off for this page."; }
+          else why = e && e.code === "rate_limited" ? "Cubo is busy right now." : "Cubo couldn't read your work just now.";
+        }
+      } else why = "Cubo's checker only works inside the Claude app.";
+      btn.disabled = false;
+      if (g) return showGrade(g);
+      // self-check: compare with the worked steps
+      fb.innerHTML = `<div class="fb sol">${V.cubo("happy", 44)}<div>
+        <p><b>Right answer!</b> <span class="muted small">${esc(why)} Check your own explanation:</span></p>
+        <ol class="steps">${(q.steps || []).map((s) => `<li>${s}</li>`).join("")}</ol>
+        <p class="muted small">Picture: <b>${esc(pic.see)}</b></p>
+        <p><b>How much of this did your explanation show?</b></p>
+        <div class="btnrow"><button type="button" class="btn sm" data-self="3">All of it</button><button type="button" class="btn sm" data-self="2">Most of it</button><button type="button" class="btn sm" data-self="1">Only a little</button></div>
+      </div></div>`;
+      btn.hidden = true;
+      $$("[data-self]", fb).forEach((b) => b.addEventListener("click", () => {
+        const sc = +b.dataset.self;
+        finish({ firstTry: answerTries === 1 && sc >= 2, solved: true, given: firstGiven, expl: sc },
+          `<p class="xm-row"><b>Right answer!</b> <span class="muted small">You checked</span>${meterX(sc)}{XP}</p>${sc < 2 ? `<p class="muted small">Next time, try to explain every step.</p>` : ""}`, sc >= 2 ? "good" : "sol", sc >= 2 ? "star" : "happy");
+        sfx.good();
+      }));
+    };
+    const showGrade = (g) => {
+      best = Math.max(best, g.score);
+      const enough = g.score >= 2;
+      const last = explTries >= 3;
+      if (enough || last) {
+        const first = answerTries === 1 && explTries === 1 && enough;
+        finish({ firstTry: first, solved: true, given: firstGiven, expl: best },
+          `<p class="xans-line good">${icon("check")} ${first ? U.pick(["Nailed it!", "Right, and well explained!", "Great thinking!"]) : "Right answer!"}</p>
+           <p class="xm-row"><span class="muted small">Explanation</span>${meterX(g.score)}{XP}</p>
+           ${g.praise ? `<p class="xsay"><b>Cubo noticed:</b> ${esc(g.praise)}</p>` : ""}
+           ${g.score < 3 && g.nextStep ? `<p class="xsay"><b>Next time:</b> ${esc(g.nextStep)}</p>` : ""}
+           ${g.misconception ? `<p class="xsay warn"><b>Watch out:</b> ${esc(g.misconception)}</p>` : ""}
+           ${g.score < 3 ? `<details><summary>See a full solution</summary>${solutionHTML()}</details>` : ""}`,
+          enough ? "good" : "sol", g.score === 3 ? "star" : "happy");
+        (g.score === 3 ? sfx.combo : sfx.good)();
+        return;
+      }
+      // explanation not there yet: nudge and let him improve it
+      fb.innerHTML = `<div class="fb hint">${V.cubo("think", 44)}<div>
+        <p class="xans-line good">${icon("check")} Your answer is right!</p>
+        <p class="xm-row"><span class="muted small">Explanation</span>${meterX(g.score)}</p>
+        ${g.praise ? `<p class="xsay"><b>Cubo noticed:</b> ${esc(g.praise)}</p>` : ""}
+        <p class="xsay"><b>To make it stronger:</b> ${esc(g.nextStep || "Add the step you skipped, and say what your numbers mean.")}</p>
+        ${g.misconception ? `<p class="xsay warn"><b>Watch out:</b> ${esc(g.misconception)}</p>` : ""}
+        <div class="btnrow"><button type="button" class="btn primary" data-improve>${icon("redo")} Improve my explanation</button><button type="button" class="btn ghost" data-skip>Show me a good one</button></div>
+      </div></div>`;
+      btn.hidden = true;
+      sfx.tap();
+      $("[data-improve]", fb).addEventListener("click", () => {
+        lockAll(false); btn.hidden = false; btn.textContent = "Check my explanation";
+        if (stage === 3 && !pad) openPad();
+        fb.innerHTML = `<p class="nudge">${icon("bulb")} ${esc(g.nextStep || "Add the missing step.")}</p>`;
+        txt.focus();
+      });
+      $("[data-skip]", fb).addEventListener("click", () => {
+        finish({ firstTry: false, solved: true, given: firstGiven, expl: Math.max(0, best) },
+          `<p class="xans-line good">${icon("check")} Right answer! {XP}</p><p>Here's one way to explain it:</p>${solutionHTML()}`, "sol", "happy");
+      });
+    };
+
     const submit = () => {
       if (done) { opts.onNext && opts.onNext(); return; }
-      const raw = q.kind === "mc" ? sel : inp.value.trim();
-      if (raw == null || raw === "") {
-        fb.innerHTML = `<p class="nudge">${q.kind === "mc" ? "Pick an answer first." : "Type an answer first."}</p>`;
+      if (inp.readOnly) { // answer already right: this is an improved explanation
+        if (words() < minWords) { fb.innerHTML = `<p class="nudge">Add a little more to your explanation first.</p>`; return; }
+        return gradeExplanation();
+      }
+      const raw = inp.value.trim();
+      if (!raw) { fb.innerHTML = `<p class="nudge">Type your answer in box 1 first.</p>`; inp.focus(); return; }
+      if (isNum && !MQ.readNum(raw)) { fb.innerHTML = `<p class="nudge">I can't read that number. Try a form like <b>12</b>, <b>3/4</b>, <b>2 1/3</b> or <b>0.25</b>.</p>`; return; }
+      if (q.kind === "pt" && !U.parsePoint(raw)) { fb.innerHTML = `<p class="nudge">Type two numbers, like <b>(3, 5)</b>.</p>`; return; }
+      if (q.kind === "expr" && !U.evalExpr(raw)) { fb.innerHTML = `<p class="nudge">I can't read that expression. Use numbers with + − × ÷ and ( ), like <b>(4 + 2) × 3</b>.</p>`; return; }
+      if (words() < minWords) { fb.innerHTML = `<p class="nudge">${stage === 3 ? "Tell Cubo the picture you see in box 3, in a sentence." : "Explain your thinking in box 3, in at least one full sentence."}</p>`; txt.focus(); return; }
+      if (stage === 1 && (!pad || pad.isEmpty()) && !drawNudged) {
+        drawNudged = true;
+        fb.innerHTML = `<p class="nudge">Draw your picture in box 2 first. Or tap <b>Check my work</b> again to skip the drawing this time.</p>`;
         return;
       }
-      if (isNum && !U.parse(String(raw).replace(/\$/g, ""))) {
-        fb.innerHTML = `<p class="nudge">I can't read that. Try a form like <b>12</b>, <b>3/4</b>, <b>2 1/3</b> or <b>0.25</b>.</p>`;
-        return;
-      }
-      if (isPt && !U.parsePoint(raw)) {
-        fb.innerHTML = `<p class="nudge">Type two numbers, like <b>(3, 5)</b>.</p>`;
-        return;
-      }
-      tries++;
-      const given = q.kind === "mc" ? U.strip(q.choices[raw]) : String(raw);
-      if (tries === 1) firstGiven = given;
-      const ok = MQ.check(q, raw);
-      if (q.kind === "mc") $$(".choice", el).forEach((c) => c.classList.remove("sel"));
-      if (ok) {
-        const xp = finish({ firstTry: tries === 1, solved: true, given: firstGiven });
-        if (q.kind === "mc") $$(".choice", el)[q.answer].classList.add("right");
-        const praise = tries === 1 ? U.pick(["Nailed it!", "Yes! That's right.", "Exactly right!", "Great thinking!", "Correct!", "You've got it!"]) : U.pick(["You fixed it! Nice.", "Got it on the second try!", "That's it. Good recovery!"]);
-        fb.innerHTML = `<div class="fb good">${V.cubo("star", 44)}<div><p><b>${praise}</b>${xp ? ` <span class="xpgain">+${xp} XP</span>` : ""}</p>${tries > 1 ? `<details><summary>See the full solution</summary>${solutionHTML()}</details>` : ""}</div></div>`;
-        (opts.comboBoost && opts.comboBoost() ? sfx.combo : sfx.good)();
-      } else if (tries === 1) {
-        if (q.kind === "mc") $$(".choice", el)[raw].classList.add("wrong");
-        fb.innerHTML = `<div class="fb hint">${V.cubo("think", 44)}<div><p><b>Not quite. Try once more!</b></p><p>${icon("bulb")} ${q.hint || "Read the question again carefully."}</p></div></div>`;
+      answerTries++;
+      if (answerTries === 1) firstGiven = raw;
+      if (q.kind === "expr") { const e = U.evalExpr(raw); if (e && !e.ops) { answerTries--; fb.innerHTML = `<p class="nudge">Write it as an <b>expression</b> with an operation (like × or ÷), not just the final number.</p>`; return; } }
+      if (MQ.check(q, raw)) { lockAnswer(); return gradeExplanation(); }
+      if (answerTries === 1) {
+        fb.innerHTML = `<div class="fb hint">${V.cubo("think", 44)}<div><p><b>Not quite. Try once more!</b></p><p>${icon("bulb")} ${q.hint || "Read the question again carefully."}</p><p class="muted small">Look at your picture again. Fix your answer, and your explanation too if it changes.</p></div></div>`;
         sfx.bad();
-        if (inp) { inp.select(); el.querySelector(".qcard").classList.add("shake"); setTimeout(() => el.querySelector(".qcard").classList.remove("shake"), 400); }
-      } else {
-        finish({ firstTry: false, solved: false, given: firstGiven });
-        if (q.kind === "mc") { $$(".choice", el)[raw].classList.add("wrong"); $$(".choice", el)[q.answer].classList.add("right"); }
-        fb.innerHTML = `<div class="fb sol">${V.cubo("sad", 44)}<div><p><b>Let's look at it together.</b> This one goes into your fix-it list.</p>${solutionHTML()}</div></div>`;
-        sfx.bad();
+        inp.select();
+        card.classList.add("shake"); setTimeout(() => card.classList.remove("shake"), 400);
+        return;
       }
-      const aiB = $("[data-ai]", fb);
-      if (aiB) aiB.addEventListener("click", () => runAI(fb, () => `${TUTOR}\n\nThe student is working on: ${skill.name} (${skill.unit.title}).\nProblem: ${U.strip(q.prompt)}\nCorrect answer: ${MQ.answerText(q)}\nStudent's first answer: ${firstGiven}${tries > 1 && !ok ? "" : ""}\nWorked steps the student already saw: ${(q.steps || []).map(U.strip).join(" | ")}\n\nExplain the idea a DIFFERENT way than those steps: try a picture described in words, an everyday example, or the same problem with smaller numbers first. If the student's answer shows a specific misconception, gently name it. End with one tiny practice question for the student to try (do not give its answer).`));
+      finish({ firstTry: false, solved: false, given: firstGiven, expl: null },
+        `<p><b>Let's look at it together.</b> This one goes into your fix-it list.</p>${solutionHTML()}`, "sol", "sad");
+      sfx.bad();
     };
     btn.addEventListener("click", submit);
   };
@@ -604,6 +710,285 @@
     lessonCtx = null;
   };
 
+  /* ---------------- EXPLAIN IT (typed answer + drawing + words, checked by Claude) ---------------- */
+  let xr = null; // the explain round in progress
+  const SKETCH_KEY = "cubo-sketches-v1";
+  const saveSketch = (id, dataUrl) => {
+    if (!dataUrl) return;
+    try {
+      const all = JSON.parse(localStorage.getItem(SKETCH_KEY) || "{}");
+      all[id] = dataUrl;
+      const ids = Object.keys(all);
+      while (ids.length > 25) delete all[ids.shift()];
+      localStorage.setItem(SKETCH_KEY, JSON.stringify(all));
+    } catch (e) { /* storage full or unavailable: the drawing just isn't kept */ }
+  };
+  const loadSketches = () => { try { return JSON.parse(localStorage.getItem(SKETCH_KEY) || "{}"); } catch (e) { return {}; } };
+  const SCORE_WORDS = ["Just getting started", "Good start", "Almost there", "Crystal clear!"];
+  const meterX = (score) => `<span class="xmeter" role="img" aria-label="Explanation ${score} out of 3: ${SCORE_WORDS[score]}">${[1, 2, 3].map((i) => `<span class="${i <= score ? "on" : ""}"></span>`).join("")}<b>${SCORE_WORDS[score]}</b></span>`;
+  const xpFor = (ok, score) => (ok ? 10 : 0) + score * 8;
+  const MAX_TRIES = 3;
+  const STARTERS = ["First I…", "Then I…", "I know … because …", "My drawing shows …", "This means …", "To check, I …"];
+
+  const startExplain = (uids, title, unit, one) => {
+    const items = one ? [MQ.explainGen(uids[0], one)] : MQ.explainBuild(uids, 3);
+    if (!items.length) return toast("No explain problems here yet");
+    xr = { title, unit, items, i: 0, done: [], xp: 0, finished: false, dirty: false, round: Date.now().toString(36) };
+    confirmLeave = false;
+    route = "explain";
+    render();
+    window.scrollTo({ top: 0 });
+  };
+
+  const renderExplain = () => {
+    if (!xr) return go("home");
+    if (xr.finished) return renderExplainDone();
+    const u = xr.unit, q = xr.items[xr.i], qu = MQ.unitById(q.unit);
+    const back = u ? `unit/${u.id}` : "home";
+    const item = { q, tries: 0, best: -1, ok: null, grade: null, id: `${xr.round}-${xr.i}`, xpGot: 0 };
+    xr.cur = item;
+    xr.dirty = false;
+    $("#view").innerHTML = `
+      <div class="qtop" style="--h:${qu.hue}">
+        <button type="button" class="iconbtn" data-go="${back}" aria-label="Leave">${icon("back")}</button>
+        <div class="qtitle"><b>${esc(xr.title)}</b><span class="muted small">Problem ${xr.i + 1} of ${xr.items.length}</span></div>
+        ${meter(xr.i / xr.items.length, qu.hue, "round progress")}
+        <span class="chip xp">${icon("star")} <b>+${xr.xp}</b></span>
+      </div>
+      <div class="leave" hidden role="alertdialog" aria-label="Leave this problem?">
+        <p><b>Leave this problem?</b> Your drawing and explanation for it will be lost.</p>
+        <div class="btnrow"><button type="button" class="btn ghost" data-stay>Keep going</button><button type="button" class="btn danger" data-leave>Leave</button></div>
+      </div>
+      <article class="qcard xcard" style="--h:${qu.hue}">
+        <div class="qmeta"><span class="tag">${icon("chat")} Explain it · Unit ${qu.n}</span><span class="tag lvl">${esc(q.title)}</span></div>
+        <div class="qprompt">${q.prompt}</div>
+        <section class="xstep">
+          <h3><span class="xnum">1</span><label for="xans">Your answer</label></h3>
+          <input id="xans" class="txt xans" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Type your answer${q.pt ? ", like (3, 5)" : ", with units if there are any"}">
+        </section>
+        <section class="xstep">
+          <h3><span class="xnum">2</span>Show your thinking${q.mustDraw ? ` <span class="pill warn">Drawing needed</span>` : ` <span class="muted small">(drawing helps!)</span>`}</h3>
+          <p class="muted small">${icon("bulb")} ${esc(q.draw)} Use <b>Label</b> to write numbers and names on your drawing.</p>
+          <div class="xsketch"></div>
+        </section>
+        <section class="xstep">
+          <h3><span class="xnum">3</span><label for="xtext">Explain in words</label></h3>
+          <div class="starters" aria-label="Sentence starters">${STARTERS.map((s) => `<button type="button" class="starter" data-starter="${esc(s)}">${esc(s)}</button>`).join("")}</div>
+          <textarea id="xtext" class="txt xtext" rows="5" maxlength="1500" placeholder="Tell Cubo every step, like you're teaching a friend. What did you do first? Why? How do you know your answer is right?"></textarea>
+          <p class="muted small xcount">0 words</p>
+        </section>
+        <div class="qfb" aria-live="polite"></div>
+        <div class="qactions"><button type="button" class="btn primary big" data-xsubmit>Check my work</button></div>
+      </article>`;
+    const card = $(".xcard"), fb = $(".qfb", card), btn = $("[data-xsubmit]", card);
+    const ans = $("#xans"), txt = $("#xtext"), count = $(".xcount");
+    const pad = MQ.sketch($(".xsketch", card), { onChange: () => { xr.dirty = true; } });
+    item.pad = pad;
+    const words = () => (txt.value.trim().match(/\S+/g) || []).length;
+    const upd = () => { const n = words(); count.textContent = `${n} word${n === 1 ? "" : "s"}${n && n < 12 ? " · try to say a little more" : ""}`; xr.dirty = true; };
+    txt.addEventListener("input", upd);
+    ans.addEventListener("input", () => { xr.dirty = true; });
+    $$("[data-starter]", card).forEach((b) => b.addEventListener("click", () => {
+      if (txt.readOnly) return;
+      const s = b.dataset.starter.replace(/…/g, "").replace(/\s+$/, "") + " ";
+      const pos = txt.selectionStart != null ? txt.selectionStart : txt.value.length;
+      const before = txt.value.slice(0, pos), after = txt.value.slice(pos);
+      const pre = before && !/[\s]$/.test(before) ? (/[.!?]$/.test(before) ? " " : ". ") : "";
+      txt.value = before + pre + s + after;
+      txt.focus();
+      const at = (before + pre + s).length;
+      txt.setSelectionRange(at, at);
+      upd();
+    }));
+    $("[data-stay]").addEventListener("click", () => { confirmLeave = false; $(".leave").hidden = true; });
+    $("[data-leave]").addEventListener("click", () => { const r = confirmLeave; xr.dirty = false; confirmLeave = false; go(typeof r === "string" ? r : back); });
+
+    let drawNudged = false;
+    const lock = (on) => {
+      ans.readOnly = txt.readOnly = on;
+      card.classList.toggle("locked", on);
+    };
+    const submit = async () => {
+      const given = ans.value.trim(), text = txt.value.trim();
+      if (!given) { fb.innerHTML = `<p class="nudge">Type your answer in box 1 first.</p>`; ans.focus(); return; }
+      if (words() < 5) { fb.innerHTML = `<p class="nudge">Explain your thinking in box 3, in at least one full sentence. The sentence starters can help you begin.</p>`; txt.focus(); return; }
+      if (q.mustDraw && pad.isEmpty() && !drawNudged) {
+        drawNudged = true;
+        fb.innerHTML = `<p class="nudge">This problem asks for a drawing. Draw your model in box 2, or tap <b>Check my work</b> again to send it without one.</p>`;
+        return;
+      }
+      item.tries++;
+      lock(true);
+      btn.disabled = true;
+      fb.innerHTML = `<div class="fb hint">${V.cubo("think", 44)}<div><p><b>Cubo is reading your work…</b></p><p class="muted small">Looking at your answer, your drawing and your words.</p></div></div>`;
+      const work = {
+        answer: given, text, labels: pad.labels(), empty: pad.isEmpty(), attempt: item.tries,
+        answerOk: MQ.explainCheckAnswer(q, given), blob: pad.isEmpty() ? null : await pad.toBlob(),
+      };
+      item.work = work;
+      let grade = null, why = "";
+      const sample = aiOK ? await getSample() : null;
+      if (sample) {
+        try { grade = await MQ.explainGrade(sample, q, work); }
+        catch (e) {
+          if (e && e.code === "not_granted") { aiOK = false; why = "Cubo's checker is turned off for this page, so you'll check this one yourself."; }
+          else why = e && e.code === "rate_limited" ? "Cubo is busy right now, so you'll check this one yourself." : "Cubo couldn't read your work just now, so you'll check this one yourself.";
+        }
+      } else why = "Cubo's checker only works inside the Claude app, so you'll check this one yourself.";
+      btn.disabled = false;
+      if (grade) showGrade(grade); else showSelfCheck(why);
+    };
+
+    const award = (grade) => {
+      const first = item.best < 0;
+      const before = item.best < 0 ? 0 : xpFor(item.okEver, item.best);
+      item.okEver = item.okEver || grade.ok;
+      item.best = Math.max(item.best, grade.score);
+      const xp = Math.max(0, xpFor(item.okEver, item.best) - before);
+      item.xpGot += xp; xr.xp += xp;
+      item.grade = grade;
+      const thumb = item.pad.isEmpty() ? "" : item.pad.toThumb();
+      if (thumb) saveSketch(item.id, thumb);
+      MQ.recordExplain({ id: item.id, tid: q.tid, unit: q.unit, prompt: MQ.explainPlain(q), answer: q.answer, given: item.work.answer, text: item.work.text, labels: item.work.labels, ok: grade.ok, score: grade.score, by: grade.by, praise: grade.praise, next: grade.nextStep, attempts: item.tries }, first, xp);
+      const badges = MQ.checkBadges();
+      MQ.save();
+      renderTop();
+      const chip = $(".qtop .chip.xp"); if (chip) chip.innerHTML = `${icon("star")} <b>+${xr.xp}</b>`;
+      badges.forEach((b) => toast(`${icon(b.icon)} New badge: <b>${esc(b.name)}</b>`));
+      return xp;
+    };
+    const modelHTML = (open) => `
+      <details class="xmodel" ${open ? "open" : ""}><summary>${icon("book")} See a model explanation</summary>
+        <p class="sol-ans">Answer: <b>${esc(q.answer)}</b></p>
+        <p>${esc(q.model)}</p>
+        <p class="muted small"><b>A complete explanation shows:</b></p>
+        <ul class="xideas">${q.ideas.map((x, i) => { const met = item.grade && item.grade.ideas ? item.grade.ideas[i] : null; return `<li class="${met === true ? "met" : met === false ? "miss" : ""}">${met === true ? icon("check") : `<span class="dotc"></span>`}<span>${esc(x)}</span></li>`; }).join("")}</ul>
+      </details>`;
+    const nextLabel = () => (xr.i + 1 >= xr.items.length ? "See my results" : "Next problem");
+    const showGrade = (g) => {
+      const xp = award(g);
+      const final = g.score === 3 || item.tries >= MAX_TRIES;
+      const metN = g.ideas.filter(Boolean).length;
+      const mood = g.score === 3 && g.ok ? "star" : g.score >= 2 ? "happy" : "think";
+      const answerLine = g.ok
+        ? `<p class="xans-line good">${icon("check")} Your answer is right!</p>`
+        : `<p class="xans-line bad">${icon("target")} Your answer isn't right yet.${final ? "" : " Look at it again when you improve your work."}</p>`;
+      fb.innerHTML = `
+        <div class="fb xfb ${g.score === 3 ? "good" : "hint"}">${V.cubo(mood, 48)}<div>
+          ${answerLine}
+          <p class="xm-row"><span class="muted small">Explanation</span>${meterX(g.score)}${xp ? ` <span class="xpgain">+${xp} XP</span>` : ""}</p>
+          ${g.praise ? `<p class="xsay"><b>Cubo noticed:</b> ${esc(g.praise)}</p>` : ""}
+          ${g.score < 3 && g.nextStep ? `<p class="xsay"><b>${final ? "Next time, think about:" : "To make it even better:"}</b> ${esc(g.nextStep)}</p>` : ""}
+          ${g.misconception ? `<p class="xsay warn"><b>Watch out:</b> ${esc(g.misconception)}</p>` : ""}
+          <p class="muted small">You showed ${metN} of ${q.ideas.length} key ideas.${!g.seesImage && !item.work.empty ? " (Cubo read your labels but couldn't see the drawing itself.)" : ""}</p>
+          ${final ? modelHTML(g.score < 3) : ""}
+          <div class="btnrow">
+            ${final ? "" : `<button type="button" class="btn primary" data-xrevise>${icon("redo")} Improve my work (try ${item.tries + 1} of ${MAX_TRIES})</button>`}
+            ${final ? "" : `<button type="button" class="btn ghost" data-xshow>Show me a model and move on</button>`}
+          </div>
+        </div></div>`;
+      if (g.score === 3 && g.ok) { sfx.win(); } else if (g.score >= 2) sfx.good(); else sfx.tap();
+      if (final) finishItem(); else { btn.textContent = "Check my work"; btn.hidden = true; }
+      const rv = $("[data-xrevise]", fb);
+      if (rv) rv.addEventListener("click", () => {
+        lock(false); btn.hidden = false; drawNudged = true;
+        fb.innerHTML = `<p class="nudge">${icon("bulb")} ${esc(g.nextStep || "Add the step you skipped, and label your drawing.")} Change your drawing or words, then tap <b>Check my work</b>.</p>`;
+        txt.focus();
+      });
+      const sh = $("[data-xshow]", fb);
+      if (sh) sh.addEventListener("click", () => {
+        sh.parentElement.remove();
+        fb.querySelector(".xfb > div").insertAdjacentHTML("beforeend", modelHTML(true));
+        finishItem();
+      });
+    };
+    const showSelfCheck = (why) => {
+      const ok = item.work.answerOk;
+      fb.innerHTML = `
+        <div class="fb sol">${V.cubo("think", 44)}<div>
+          <p class="muted small">${esc(why)}</p>
+          ${ok === true ? `<p class="xans-line good">${icon("check")} Your answer is right!</p>` : ok === false ? `<p class="xans-line bad">${icon("target")} Your answer isn't right. The answer is <b>${esc(q.answer)}</b>.</p>` : `<p>The answer is <b>${esc(q.answer)}</b>. Does yours match?</p>`}
+          <p><b>Check your explanation.</b> Tick each idea your drawing or words show:</p>
+          <ul class="xideas self">${q.ideas.map((x, i) => `<li><label><input type="checkbox" data-idea="${i}"> <span>${esc(x)}</span></label></li>`).join("")}</ul>
+          ${ok == null ? `<label class="check"><input type="checkbox" data-selfok> My answer matches</label>` : ""}
+          <div class="btnrow"><button type="button" class="btn primary" data-selfdone>Done checking</button></div>
+          <p class="muted small">Tip: read your explanation out loud to a grown-up. They'll also see it in the Grown-ups report.</p>
+        </div></div>`;
+      btn.hidden = true;
+      $("[data-selfdone]", fb).addEventListener("click", () => {
+        const ticks = $$("[data-idea]", fb).map((c) => c.checked);
+        const n = ticks.filter(Boolean).length;
+        const selfOk = ok != null ? ok : !!($("[data-selfok]", fb) || {}).checked;
+        const score = Math.round((3 * n) / q.ideas.length);
+        const g = { ok: selfOk, score: selfOk ? score : Math.min(2, score), ideas: ticks, by: "self", praise: "", nextStep: "", misconception: "" };
+        const xp = award(g);
+        fb.innerHTML = `<div class="fb ${g.score === 3 ? "good" : "sol"}">${V.cubo(g.score >= 2 ? "happy" : "think", 44)}<div>
+          <p class="xm-row"><span class="muted small">You checked</span>${meterX(g.score)}${xp ? ` <span class="xpgain">+${xp} XP</span>` : ""}</p>
+          ${modelHTML(true)}</div></div>`;
+        btn.hidden = false;
+        finishItem();
+      });
+    };
+    const finishItem = () => {
+      lock(true);
+      xr.dirty = false;
+      xr.done[xr.i] = { q, ok: item.grade ? item.grade.ok : false, score: Math.max(0, item.best), tries: item.tries, xp: item.xpGot, by: item.grade ? item.grade.by : "self" };
+      btn.hidden = false;
+      btn.textContent = nextLabel();
+      btn.classList.add("next");
+      btn.onclick = null;
+      btn.dataset.next = "1";
+    };
+    btn.addEventListener("click", () => {
+      if (btn.dataset.next) {
+        pad.destroy();
+        xr.i++;
+        if (xr.i >= xr.items.length) { xr.finished = true; MQ.save(true); }
+        render();
+        window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+        return;
+      }
+      submit();
+    });
+    if (!coarse) setTimeout(() => ans.focus({ preventScroll: true }), 30);
+  };
+
+  const renderExplainDone = () => {
+    const r = xr, u = r.unit;
+    const avg = r.done.length ? r.done.reduce((s, d) => s + d.score, 0) / r.done.length : 0;
+    const good = avg >= 2.5;
+    if (good) { sfx.win(); confetti(); }
+    const uids = u ? [u.id] : [...new Set(r.items.map((q) => q.unit))];
+    $("#view").innerHTML = `
+      <section class="results" style="--h:${u ? u.hue : "var(--accent)"}">
+        <div class="res-mascot">${V.cubo(good ? "star" : "happy", 110)}</div>
+        <p class="eyebrow">${esc(r.title)}</p>
+        <h1>${good ? "Super clear thinking!" : avg >= 1.5 ? "Your explanations are getting stronger!" : "Explaining takes practice. You're building it!"}</h1>
+        <div class="res-nums">
+          <div><span class="big-n">${r.done.filter((d) => d.ok).length}/${r.done.length}</span><span class="muted">answers right</span></div>
+          <div><span class="big-n">${avg.toFixed(1)}</span><span class="muted">explanation score (of 3)</span></div>
+          <div><span class="big-n">+${r.xp}</span><span class="muted">XP</span></div>
+        </div>
+        <p class="advice">${icon("bulb")} A great explanation says <b>what you did</b>, <b>why you did it</b>, and <b>what your numbers mean</b>, with a labeled drawing.</p>
+        <div class="btnrow center">
+          <button type="button" class="btn primary" data-act="explain:${uids.join(",")}">${icon("redo")} 3 more problems</button>
+          <button type="button" class="btn ghost" data-go="${u ? `unit/${u.id}` : "home"}">${u ? "Back to unit" : "Home"}</button>
+        </div>
+      </section>
+      <section class="panel"><h2>Your explanations</h2><ol class="misses">${r.done.map((d) => `<li><div class="mq">${d.q.prompt}</div><p class="small">${d.ok ? `${icon("check")} Answer right` : "Answer not right yet"} · ${meterX(d.score)} · ${d.tries} tr${d.tries === 1 ? "y" : "ies"}${d.by === "self" ? " · self-checked" : ""}</p></li>`).join("")}</ol></section>`;
+  };
+
+  const explainPanel = (u) => {
+    const best = (S().explain || {}).best || {};
+    const rows = (MQ.explainBank[u.id] || []).map((t) => {
+      const b = best[`${u.id}.${t.id}`];
+      return `<li class="grow"><span class="gname">${esc(t.title)}<span class="muted small">${b == null ? "Not tried yet" : `Best explanation: ${b} of 3`}</span></span>${b == null ? `<span class="pill none">New</span>` : meterX(b)}<button type="button" class="btn sm ghost" data-act="explain:${u.id}:${t.id}">Try it</button></li>`;
+    }).join("");
+    return `<section class="panel xpanel" style="--h:${u.hue}"><div class="sec-head"><h2>${icon("chat")} Explain your thinking</h2><button type="button" class="btn sm primary" data-act="explain:${u.id}">Start 3 problems</button></div>
+      <p class="muted small">Type your answer, draw a model, and explain each step in words. ${aiOK ? "Cubo reads your work and tells you how to make your explanation stronger." : "You'll check your work with Cubo's checklist."}</p>
+      <ul class="gym">${rows}</ul></section>`;
+  };
+
   /* ---------------- PARENT ---------------- */
   let resetArm = false;
   const renderParent = () => {
@@ -633,6 +1018,20 @@
     const chart = `<svg viewBox="0 0 ${W} ${H}" class="actchart" role="img" aria-label="Questions answered per day, last 14 days"><line x1="0" y1="${H - 22}" x2="${W}" y2="${H - 22}" class="axis"/>${bars}</svg>`;
     const weak = Object.keys(st.skills).filter((k) => MQ.skills[k]).map((k) => ({ k, m: MQ.mastery(k) })).filter((x) => x.m != null && x.m < 0.85).sort((a, b) => a.m - b.m).slice(0, 8);
     const unitRows = MQ.units.map((u) => `<tr><th scope="row"><span class="sw" style="--h:${u.hue}"></span>Unit ${u.n} · ${esc(u.short)}</th><td class="num">${MQ.lessonsDone(u)}/${u.lessons.length}</td>${[1, 2, 3, 4, 5].map((L) => { const t = MQ.test(u.id, L); return `<td class="num lvcell">${t ? `${"★".repeat(t.stars)}${"☆".repeat(3 - t.stars)}<span class="muted small">${Math.round(t.best * 100)}%</span>` : `<span class="muted">—</span>`}</td>`; }).join("")}<td>${meter(MQ.unitProgress(u), u.hue, `Unit ${u.n}`)}</td></tr>`).join("");
+    const ex = st.explain || { n: 0, recent: [] };
+    const sketches = loadSketches();
+    const exAvg = ex.recent.length ? ex.recent.reduce((a, r) => a + r.score, 0) / ex.recent.length : null;
+    const exRows = ex.recent.slice(0, 12).map((r) => {
+      const uu = MQ.unitById(r.unit), img = sketches[r.id];
+      return `<li class="xrep">
+        <div class="xrep-head"><span class="muted small">${new Date(r.t).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${uu ? `Unit ${uu.n}` : ""} · ${r.tries} tr${r.tries === 1 ? "y" : "ies"}${r.by === "self" ? " · <b>self-checked, please review</b>" : " · checked by Cubo"}</span>${meterX(r.score)}</div>
+        <p class="small"><b>Problem:</b> ${esc(r.q)}</p>
+        <p class="small"><b>Answer given:</b> ${esc(r.given)} ${r.ok ? `<span class="pill good">${icon("check")}right</span>` : `<span class="pill crit">not right</span>`} <span class="muted">· Correct: ${esc(r.answer)}</span></p>
+        <div class="xrep-body">${img && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img) ? `<img src="${img}" alt="Drawing for this problem" class="xrep-img" loading="lazy">` : ""}
+          <div><p class="small"><b>Explanation:</b> ${esc(r.text)}</p>${r.labels && r.labels.length ? `<p class="small muted">Labels on the drawing: ${esc(r.labels.join(", "))}</p>` : ""}
+          ${r.praise ? `<p class="small"><b>Cubo noticed:</b> ${esc(r.praise)}</p>` : ""}${r.next && r.score < 3 ? `<p class="small"><b>Next step:</b> ${esc(r.next)}</p>` : ""}</div></div>
+      </li>`;
+    }).join("");
     const mistakes = st.mistakes.slice(0, 15).map((m) => { const s = MQ.skills[m.skill]; return `<tr><td class="nowrap">${new Date(m.t).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</td><td>${s ? `U${s.unit.n} · ${esc(s.name)}` : ""}</td><td>${esc(m.q)}</td><td>${esc(m.given)}</td><td><b>${esc(m.answer)}</b></td></tr>`; }).join("");
     $("#view").innerHTML = `
       <section class="parent">
@@ -656,14 +1055,22 @@
           : `<p class="empty">${st.total < 10 ? "Not enough answers yet. Skills show up here after 3 or more tries." : "Nothing flagged. Every practiced skill is at 85% or better on recent tries."}</p>`}
       </section>
       <section class="panel"><h2>Units</h2><div class="tbl-wrap"><table class="tbl units-t"><thead><tr><th>Unit</th><th class="num">Lessons</th>${MQ.LEVELS.map((l) => `<th class="num">L${l.L}</th>`).join("")}<th>Progress</th></tr></thead><tbody>${unitRows}</tbody></table></div></section>
+      <section class="panel"><h2>Written explanations</h2>
+        <p class="muted small">${ex.n ? `${ex.n} explained problem${ex.n === 1 ? "" : "s"}${exAvg != null ? ` · average explanation score ${exAvg.toFixed(1)} of 3 (last ${ex.recent.length})` : ""}. Drawings are kept on the device where they were made.` : "Nothing yet. Explain-it problems are on the home screen and on each unit page."}</p>
+        ${exRows ? `<ol class="xreps">${exRows}</ol>` : ""}
+        <details><summary>How explanations are scored</summary><ul class="small"><li><b>0</b> no real explanation, or only repeats the answer</li><li><b>1</b> some reasoning, but key steps missing or wrong</li><li><b>2</b> correct reasoning with a gap (a skipped step, a vague "I just knew", an unlabeled drawing)</li><li><b>3</b> clear and complete; numbers tied to what they mean; drawing labeled when asked</li></ul><p class="small muted">Cubo's checker is an AI and can misjudge. Reading his explanations with him, and asking "how do you know?", is the best practice of all.</p></details>
+      </section>
       <section class="panel"><h2>Recent mistakes</h2>${mistakes ? `<div class="tbl-wrap"><table class="tbl small"><thead><tr><th>When</th><th>Skill</th><th>Question</th><th>Answered</th><th>Correct</th></tr></thead><tbody>${mistakes}</tbody></table></div>` : `<p class="empty">No mistakes recorded yet.</p>`}</section>
       <section class="panel guide"><h2>How this app works</h2>
         <ul>
           <li><b>Units follow the Illustrative Mathematics Grade 5 order.</b> Use "In class we're on" on the home screen so "Up next" follows the class.</li>
           <li><b>Lessons</b> explain each idea with pictures and interactive models, with quick checks along the way.</li>
           <li><b>Test ladder:</b> 5 levels per unit (Warm-up → Boss). 80% unlocks the next level. Every attempt generates new questions, so retrying gives fresh practice.</li>
-          <li><b>When an answer is wrong:</b> first a hint, then the full worked solution. Missed questions can be redone right away with "Fix my mistakes".</li>
-          <li><b>Daily warm-up:</b> 10 mixed questions weighted toward weaker skills. That's spaced review, which helps memory most.</li>
+          <li><b>No multiple choice.</b> Every question has three parts: type the answer (a number, an expression, a word or a point), picture it, and explain in words. The page checks the answer. Cubo (Claude) scores the explanation 0–3 and gives one tip. An explanation that scores 2 or more counts as solved; below that, your child revises it, up to 3 tries.</li>
+          <li><b>The picture fades as skill grows.</b> Each skill starts at <b>Draw it</b> (labeled drawing expected). After 3 explanations averaging 2+, it moves to <b>Sketch it</b> (drawing optional). After 5 strong ones in a row, it moves to <b>See it</b>: no drawing, just one or two sentences describing the model he pictures (a tape diagram, layers of cubes, an area model…). If scores slip, the skill drops back. The goal is to see the model in his head as he reads the question.</li>
+          <li><b>When an answer is wrong:</b> first a hint (the explanation isn't graded yet), then the full worked solution and the picture to use. Missed questions can be redone right away with "Fix my mistakes".</li>
+          <li><b>Daily warm-up:</b> 5 mixed questions weighted toward weaker skills. That's spaced review, which helps memory most.</li>
+          <li><b>Explain it:</b> longer "deep" problems (${Object.values(MQ.explainBank).reduce((n, l) => n + l.length, 0)} kinds), each with a typed answer, a drawing pad and a written explanation. Cubo (Claude) scores the explanation 0–3 and suggests one thing to improve; your child can revise up to 3 times. Outside the Claude app, your child checks the work against a checklist instead.</li>
           <li><b>A good routine:</b> warm-up (5 min) + one lesson or one test level (15 min), 4–5 days a week.</li>
           <li><b>Progress</b> is saved in this browser${MQ.cloud.status === "synced" ? " and to this Claude account, so it follows you across devices" : ""}.</li>
         </ul>
@@ -703,6 +1110,17 @@
       else if (k === "practice") startPractice(x);
       else if (k === "daily") startDaily();
       else if (k === "fix" && results) startFix(results.misses, results.unit);
+      else if (k === "explain") {
+        if (x === "home") {
+          const st = S();
+          const uids = st.focus ? [st.focus] : MQ.touchedUnits().map((uu) => uu.id);
+          const one = uids.length === 1 ? MQ.unitById(uids[0]) : null;
+          startExplain(uids, one ? `Explain it · Unit ${one.n}` : "Explain it · Mixed", one);
+        } else {
+          const uids = x.split(","), one = uids.length === 1 ? MQ.unitById(uids[0]) : null;
+          startExplain(uids, one ? `Explain it · Unit ${one.n}` : "Explain it · Mixed", one, y);
+        }
+      }
       else if (a.dataset.act.startsWith("lesson/")) go(a.dataset.act);
       return;
     }
@@ -719,7 +1137,7 @@
     if (e.target.matches("[data-focus]")) { S().focus = e.target.value || null; MQ.save(); renderHome(); }
   });
   MQ.onState((why) => {
-    if (why === "reload") { if (route !== "quiz") render(); else renderTop(); }
+    if (why === "reload") { if (route !== "quiz" && route !== "explain") render(); else renderTop(); }
     if (why === "cloud") renderTop();
   });
 
@@ -727,12 +1145,12 @@
   const start = (data) => {
     $("#brand").innerHTML = `${V.cubo("happy", 40)}<span>Cubo's Math Lab</span>`;
     const r = data && data.route;
-    route = r && !/^(quiz|results)/.test(r) ? r : "home";
+    route = r && !/^(quiz|results|explain)/.test(r) ? r : "home";
     render();
     MQ.initCloud();
   };
   const hot = window.claude && window.claude.hot;
-  if (hot && hot.snapshot) hot.snapshot(() => ({ route: /^(quiz|results)/.test(route) ? (quiz && quiz.unit ? `unit/${quiz.unit.id}` : "home") : route }));
+  if (hot && hot.snapshot) hot.snapshot(() => ({ route: /^(quiz|results|explain)/.test(route) ? "home" : route }));
   if (hot && hot.ready) hot.ready(start);
   else start((hot && hot.data) || {});
 })();

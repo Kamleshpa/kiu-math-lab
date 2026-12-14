@@ -78,22 +78,20 @@
     else { const b = ri(2, 9); fr = [b, b]; }
     const order = ["greater than", "less than", "equal to"];
     if (d >= 4 && Math.random() < 0.5) {
-      // which product is greatest
-      const b = ri(3, 8);
-      const opts = [[b - 1, b], [b + 1, b], [b, b], [1, b]];
-      const correct = `${f(opts[1][0], opts[1][1])} ${X} ${n}`;
-      const o = mc(correct, opts.filter((_, i) => i !== 1).map((o2) => `${f(o2[0], o2[1])} ${X} ${n}`));
+      // make your own factor: any fraction that grows (or shrinks) n
+      const grow = Math.random() < 0.5, b = ri(3, 8);
       return {
-        prompt: `Without calculating, which product is the <b>greatest</b>?`, ...o,
-        hint: `Every choice multiplies ${n} by something. Which factor is greater than 1?`,
-        steps: [`${f(b + 1, b)} is greater than 1, so it makes ${n} bigger.`, `${f(b, b)} = 1 keeps ${n} the same. ${f(b - 1, b)} and ${f(1, b)} are less than 1, so they make ${n} smaller.`, `Greatest: <b>${correct}</b>`],
+        prompt: `Write a <b>fraction</b> you could multiply ${n} by to get a product that is <b>${grow ? "greater" : "less"} than ${n}</b>. Explain how you know it works without calculating.`,
+        kind: "num", answer: grow ? R(b + 1, b) : R(b - 1, b), anyText: grow ? `any fraction greater than 1, like ${b + 1}/${b}` : `any fraction less than 1, like ${b - 1}/${b}`,
+        test: (v) => v.n > 0 && (grow ? v.n > v.d : v.n < v.d),
+        hint: `Multiplying by exactly 1 keeps ${n} the same. Which fractions are ${grow ? "more" : "less"} than 1?`,
+        steps: [`${f(b, b)} = 1, and ${f(b, b)} ${X} ${n} = ${n}.`, grow ? `A fraction greater than 1, like <b>${f(b + 1, b)}</b>, gives ${n} plus a bit more, so the product is greater than ${n}.` : `A fraction less than 1, like <b>${f(b - 1, b)}</b>, gives only part of ${n}, so the product is less than ${n}.`],
       };
     }
     const ansText = kind === "lt" ? "less than" : kind === "gt" ? "greater than" : "equal to";
-    const choices = order.map((o) => `${o} ${n}`);
     return {
-      prompt: `Without calculating: ${f(fr[0], fr[1])} ${X} ${n} is …`,
-      kind: "mc", choices, answer: order.indexOf(ansText),
+      prompt: `Without calculating: is ${f(fr[0], fr[1])} ${X} ${n} <b>greater than</b>, <b>less than</b> or <b>equal to</b> ${n}?`,
+      ...U.cmpWord(kind === "lt" ? "lt" : kind === "gt" ? "gt" : "eq", n),
       hint: `Compare ${f(fr[0], fr[1])} with 1. Multiplying by a number less than 1 shrinks; greater than 1 grows; equal to 1 stays the same.`,
       steps: [`${f(fr[0], fr[1])} is ${kind === "lt" ? "less than 1" : kind === "gt" ? "greater than 1" : "equal to 1"}.`, `So ${f(fr[0], fr[1])} ${X} ${n} is <b>${ansText} ${n}</b>.`],
     };
@@ -156,10 +154,9 @@
         [`${U.name()} eats ${f(1, a)} of a ${n}-ounce bag of nuts. How many ounces is that?`, `${f(1, a)} ${X} ${n}`],
       ];
       const [st, ex] = stories[t];
-      const all = [`${n} ${D} ${f(1, a)}`, `${f(1, a)} ${D} ${n}`, `${f(1, a)} ${X} ${n}`, `${n} &minus; ${f(1, a)}`];
-      const o = mc(ex, all.filter((x) => x !== ex));
+      const val = t === 0 ? R(n * a) : t === 1 ? R(1, a * n) : R(n, a);
       return {
-        prompt: `Which expression matches the story?<br><span class="story">${st}</span>`, ...o,
+        prompt: `Write an expression that matches the story. <span class="muted">(Use ${X} or ${D}. You don't have to work it out.)</span><br><span class="story">${st}</span>`, ...U.expr(ex, val),
         hint: t === 0 ? `Are you finding how many groups of ${f(1, a)} fit?` : t === 1 ? `Something less than 1 is being split into equal shares.` : `"${f(1, a)} of" something means multiply.`,
         steps: [t === 0 ? `We want how many ${f(1, a)}-pound bags fit in ${n} pounds. That is division: ${ex}.` : t === 1 ? `${f(1, a)} of a pizza is being shared by ${n} kids, so we divide ${f(1, a)} into ${n} parts.` : `"${f(1, a)} of ${n}" means ${f(1, a)} ${X} ${n}.`, `Answer: <b>${ex}</b>`],
       };

@@ -114,11 +114,11 @@
     if (Math.random() < 0.5) [a, b] = [b, a];
     const va = U.parse(a), vb = U.parse(b);
     const sym = U.eq(va, vb) ? "=" : U.val(va) > U.val(vb) ? "&gt;" : "&lt;";
-    const choices = ["&gt;", "&lt;", "="];
     const pad = (s) => s.padEnd(s.split(".")[0].length + 4, "0");
+    const which = sym === "=" ? "eq" : sym === "&gt;" ? "gt" : "lt";
     return {
-      prompt: `Which symbol makes this true? <span class="expr">${a} <span class="blank">?</span> ${b}</span>`,
-      kind: "mc", choices, answer: choices.indexOf(sym),
+      prompt: `Type &gt;, &lt; or = to make this true. <span class="expr">${a} <span class="blank">?</span> ${b}</span><span class="muted">(You can also type "greater than", "less than" or "equal".)</span>`,
+      ...U.word(sym, (s) => s === { gt: ">", lt: "<", eq: "=" }[which] || U.wordOk(U.cmpWord(which), s)),
       hint: `Line up the decimal points. Add zeros at the end so both numbers have the same number of digits, then compare place by place.`,
       steps: [`${a} = ${pad(a).slice(0, pad(a).indexOf(".") + 4)} and ${b} = ${pad(b).slice(0, pad(b).indexOf(".") + 4)}`, `Compare from the left. So ${a} <b>${sym}</b> ${b}.`],
     };

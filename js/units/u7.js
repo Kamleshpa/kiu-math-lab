@@ -37,10 +37,10 @@
     const order = U.shuffle(ps.map((p, i) => i));
     const labeled = order.map((i, j) => ({ x: ps[i][0], y: ps[i][1], label: LET[j] }));
     const correctIdx = order.indexOf(0), swapIdx = order.indexOf(1);
-    const choices = labeled.map((p) => `Point ${p.label}`);
+    const L = LET[correctIdx];
     return {
-      prompt: `Which point is located at <b>(${x}, ${y})</b>?`,
-      visual: V.coord({ max, points: labeled }), kind: "mc", choices, answer: correctIdx,
+      prompt: `Which point is located at <b>(${x}, ${y})</b>? Type its letter.`,
+      visual: V.coord({ max, points: labeled }), ...U.word(`Point ${L}`, (s) => new RegExp(`^(point )?${L.toLowerCase()}$`).test(s)),
       hint: `The first number tells you how far to go along the x-axis (across). The second tells you how far up.`,
       steps: [`Go ${x} across, then ${y} up.`, `That is <b>Point ${LET[correctIdx]}</b>.`, `<span class="muted">Point ${LET[swapIdx]} is at (${y}, ${x}). That's the classic mix-up of going up first.</span>`],
     };
@@ -105,9 +105,9 @@
         steps: [`${A[1]} ${"&times;"} ${k} = ${B[1]}, ${A[2]} ${"&times;"} ${k} = ${B[2]}, ${A[3]} ${"&times;"} ${k} = ${B[3]}`, `Rule B is always <b>${k}</b> times Rule A, because it adds ${b} = ${k} ${"&times;"} ${a} each step.`],
       };
     return {
-      prompt: `The patterns make ordered pairs (A, B): (0, 0), (${a}, ${b}), (${2 * a}, ${2 * b})… Which ordered pair is also in this list?`,
+      prompt: `The patterns make ordered pairs (A, B): (0, 0), (${a}, ${b}), (${2 * a}, ${2 * b})… Which ordered pair in this list has A = ${n * a}?`,
       visual: table,
-      ...mc(`(${n * a}, ${n * b})`, [`(${n * b}, ${n * a})`, `(${n * a}, ${n * a + b})`, `(${n * a}, ${(n + 1) * b})`]),
+      kind: "pt", answer: [n * a, n * b],
       hint: `In every pair, the B number is ${k} times the A number.`,
       steps: [`Check: ${n * a} ${"&times;"} ${k} = ${n * b}.`, `So <b>(${n * a}, ${n * b})</b> fits the pattern.`],
     };
@@ -143,9 +143,8 @@
     const t = d <= 2 ? "most" : d === 3 ? pick(["most", "not", "tf"]) : pick(["tf", "not", "tf"]);
     if (t === "tf") {
       const [s, ans, why] = pick(TF);
-      const choices = ["True", "False"];
       return {
-        prompt: `True or false? <b>${s}</b>`, kind: "mc", choices, answer: ans ? 0 : 1,
+        prompt: `True or false? <b>${s}</b> Explain with a drawing or an example.`, ...U.trueFalse(ans),
         hint: `Think about what each shape <i>needs</i> (its definition), not what it usually looks like.`,
         steps: [`<b>${ans ? "True" : "False"}</b>. ${why}`],
         note: `We use the definition: a trapezoid has <i>at least one</i> pair of parallel sides.`,
@@ -154,23 +153,21 @@
     const key = pick(Object.keys(QUADS));
     const Q = QUADS[key];
     if (t === "most") {
-      const choices = U.shuffle(ALLQ.filter((n) => n !== Q.most)).slice(0, 3).concat([Q.most]);
-      const sh = U.shuffle(choices);
       return {
         prompt: `What is the <b>most specific</b> name for this shape? <span class="muted">Tick marks show equal sides; arrows show parallel sides.</span>`,
-        visual: V.shape(key), kind: "mc", choices: sh, answer: sh.indexOf(Q.most),
+        visual: V.shape(key), ...U.word(Q.most, (s) => s.split(" ").length <= 2 && (U.sayWord(s, Q.most) || (Q.most === "trapezoid" && /trapezium/.test(s))) && !["square", "rectangle", "rhombus", "parallelogram", "trapezoid", "kite"].some((o) => o !== Q.most && U.sayWord(s, o))),
         hint: `Check: Are sides parallel? Are they equal? Are the angles right angles?`,
         steps: [`This shape is a ${Q.names.join(", a ")}.`, `The most specific name is <b>${Q.most}</b>.`],
       };
     }
     const not = ALLQ.filter((n) => !Q.names.includes(n));
     if (!not.length) return quad(d);
-    const wrong = pick(not);
-    const o = mc(wrong, U.shuffle(Q.names).slice(0, 3));
+    const ask = Math.random() < 0.5 ? pick(not) : pick(Q.names.filter((x) => x !== "quadrilateral"));
+    const yes = Q.names.includes(ask);
     return {
-      prompt: `Which name does <b>NOT</b> describe this shape?`, visual: V.shape(key), ...o,
-      hint: `A shape can have many names. Find the one whose rule this shape breaks.`,
-      steps: [`This shape is a ${Q.names.join(", a ")}.`, `It is <b>not</b> a ${wrong}.`],
+      prompt: `Is this shape a <b>${ask}</b>? Answer yes or no, and explain using what a ${ask} needs.`, visual: V.shape(key), ...U.yesNo(yes),
+      hint: `A shape can have many names. What does a ${ask} need to have? Does this shape have it?`,
+      steps: [`This shape is a ${Q.names.join(", a ")}.`, yes ? `So <b>yes</b>, it is a ${ask}.` : `It breaks the rule for a ${ask}, so <b>no</b>.`],
     };
   };
 
@@ -189,23 +186,18 @@
   const tri = (d) => {
     if (d >= 4 && Math.random() < 0.4) {
       const [s, ans, why] = pick(TTF);
-      return { prompt: `True or false? <b>${s}</b>`, kind: "mc", choices: ["True", "False"], answer: ans ? 0 : 1, hint: `Try to sketch one. If you can't, it's probably false.`, steps: [`<b>${ans ? "True" : "False"}</b>. ${why}`] };
+      return { prompt: `True or false? <b>${s}</b> Explain with a drawing.`, ...U.trueFalse(ans), hint: `Try to sketch one. If you can't, it's probably false.`, steps: [`<b>${ans ? "True" : "False"}</b>. ${why}`] };
     }
     const key = pick(Object.keys(TRIS)), T = TRIS[key];
     const by = d <= 2 ? pick(["side", "angle"]) : "both";
     if (by === "side") {
-      const ch = ["equilateral", "isosceles", "scalene"];
-      return { prompt: `Classify this triangle by its <b>sides</b>.`, visual: V.shape(key), kind: "mc", choices: ch, answer: ch.indexOf(T.side), hint: `Tick marks show sides that are equal. Count how many sides match.`, steps: [`Equilateral: 3 equal sides. Isosceles: at least 2. Scalene: none.`, `This one is <b>${T.side}</b>.`] };
+      return { prompt: `Classify this triangle by its <b>sides</b>: equilateral, isosceles or scalene?`, visual: V.shape(key), ...U.allWords(T.side, [T.side]), hint: `Tick marks show sides that are equal. Count how many sides match.`, steps: [`Equilateral: 3 equal sides. Isosceles: at least 2. Scalene: none.`, `This one is <b>${T.side}</b>.`] };
     }
     if (by === "angle") {
-      const ch = ["acute", "right", "obtuse"];
-      return { prompt: `Classify this triangle by its <b>angles</b>.`, visual: V.shape(key), kind: "mc", choices: ch, answer: ch.indexOf(T.angle), hint: `Is there a square corner (right)? An angle wider than a square corner (obtuse)? Or are all angles smaller (acute)?`, steps: [`This one is <b>${T.angle}</b>.`] };
+      return { prompt: `Classify this triangle by its <b>angles</b>: acute, right or obtuse?`, visual: V.shape(key), ...U.allWords(T.angle, [T.angle]), hint: `Is there a square corner (right)? An angle wider than a square corner (obtuse)? Or are all angles smaller (acute)?`, steps: [`This one is <b>${T.angle}</b>.`] };
     }
     const correct = `${T.angle} ${T.side}`;
-    const ds = [];
-    ["acute", "right", "obtuse"].forEach((a) => ["equilateral", "isosceles", "scalene"].forEach((s) => { if (`${a} ${s}` !== correct && !(s === "equilateral" && a !== "acute")) ds.push(`${a} ${s}`); }));
-    const o = mc(correct, U.shuffle(ds).slice(0, 3));
-    return { prompt: `Which name describes this triangle best?`, visual: V.shape(key), ...o, hint: `Check the angles first (right-angle box? a wide angle?), then the tick marks on the sides.`, steps: [`Angles: ${T.angle}. Sides: ${T.side}.`, `So it is <b>${correct}</b>.`] };
+    return { prompt: `Name this triangle by its angles <b>and</b> its sides, like "right scalene".`, visual: V.shape(key), ...U.allWords(correct, [T.angle, T.side]), hint: `Check the angles first (right-angle box? a wide angle?), then the tick marks on the sides.`, steps: [`Angles: ${T.angle}. Sides: ${T.side}.`, `So it is <b>${correct}</b>.`] };
   };
 
   /* ---------------- widgets ---------------- */

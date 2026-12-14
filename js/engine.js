@@ -28,6 +28,7 @@
     if (!q) q = MQ.skills["u8.exprEval"].gen(1);
     q.skill = key; q.d = d; q.unit = s.unit.id;
     if (q.kind === "num") q.answer = U.toRat(q.answer);
+    if (q.kind === "mc") console.warn("multiple choice question left in", key); // all questions are typed now
     return q;
   };
 
@@ -37,11 +38,13 @@
     v: 1, name: "", xp: 0, total: 0, correct: 0, bestCombo: 0,
     skills: {}, lessons: {}, tests: {}, badges: {}, mistakes: [], log: {},
     streak: { last: null, days: 0 }, dailyCount: 0, dailyLast: null, sound: true, updatedAt: 0,
+    explain: { n: 0, good: 0, clear: 0, best: {}, recent: [] },
   });
   let state = blank();
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) state = Object.assign(blank(), JSON.parse(raw));
+    state.explain = Object.assign(blank().explain, state.explain);
   } catch (e) { /* storage unavailable: progress lasts for this visit */ }
   MQ.state = () => state;
 
@@ -80,6 +83,7 @@
         const remote = snap.data();
         if ((remote.updatedAt || 0) > (state.updatedAt || 0)) {
           state = Object.assign(blank(), JSON.parse(JSON.stringify(remote)));
+          state.explain = Object.assign(blank().explain, state.explain);
           saveLocal();
           listeners.forEach((fn) => fn("reload"));
         } else if ((state.updatedAt || 0) > (remote.updatedAt || 0)) push();
@@ -144,6 +148,7 @@
     s.r.push(res.firstTry ? 1 : 0);
     if (s.r.length > 12) s.r.shift();
     s.d = Math.max(s.d || 1, res.firstTry ? q.d : 1);
+    if (res.expl != null) { s.xs = (s.xs || []).concat(res.expl).slice(-8); }
     state.total++;
     if (res.firstTry) state.correct++;
     const lg = (state.log[dayKey()] = state.log[dayKey()] || { q: 0, c: 0 });
@@ -153,6 +158,7 @@
     let xp = 0;
     if (res.firstTry) xp = 5 + 3 * q.d;
     else if (res.solved) xp = 2;
+    if (res.expl) xp += 2 * res.expl; // good explanations earn more
     if (!res.firstTry) {
       state.mistakes.unshift({
         t: Date.now(), skill: k, d: q.d, q: U.strip(q.prompt).slice(0, 180),
@@ -164,13 +170,51 @@
     return xp;
   };
 
+  /* ---------------- explanations ---------------- */
+  // e: { id, tid, unit, prompt, answer, given, text, labels, ok, score, by, praise, next, attempts }
+  // first: true the first time this problem (in this round) is graded; xp: XP earned by this grading
+  MQ.recordExplain = (e, first, xp) => {
+    touchDay();
+    const x = state.explain;
+    const key = `${e.unit}.${e.tid}`;
+    x.best[key] = Math.max(x.best[key] || 0, e.score);
+    const i = x.recent.findIndex((r) => r.id === e.id);
+    const row = {
+      id: e.id, t: Date.now(), tid: e.tid, unit: e.unit, q: String(e.prompt).slice(0, 400), answer: String(e.answer).slice(0, 160),
+      given: String(e.given || "").slice(0, 80), text: String(e.text || "").slice(0, 1200), labels: (e.labels || []).slice(0, 20).map((l) => String(l).slice(0, 40)),
+      ok: e.ok, score: e.score, by: e.by, praise: String(e.praise || "").slice(0, 300), next: String(e.next || "").slice(0, 300), tries: e.attempts,
+    };
+    if (i >= 0) {
+      const was = x.recent[i];
+      if (was.score >= 2 && row.score < 2) row.score = was.score;
+      if (was.score < 2 && row.score >= 2) x.good++;
+      if (was.score < 3 && row.score === 3) x.clear++;
+      x.recent[i] = row;
+    } else {
+      x.recent.unshift(row);
+      if (x.recent.length > 25) x.recent.length = 25;
+      if (row.score >= 2) x.good++;
+      if (row.score === 3) x.clear++;
+    }
+    if (first) {
+      x.n++;
+      const lg = (state.log[dayKey()] = state.log[dayKey()] || { q: 0, c: 0 });
+      lg.q++; if (e.ok) lg.c++;
+    }
+    MQ.addXP(xp);
+  };
+
   MQ.answerText = (q) => {
     if (q.kind === "mc") return U.strip(q.choices[q.answer]);
+    if (q.kind === "word" || q.kind === "expr") return U.strip(q.answer).replace(/&gt;/g, ">").replace(/&lt;/g, "<");
+    if (q.kind === "num" && q.anyText) return q.anyText;
     if (q.kind === "pt") return `(${q.answer[0]}, ${q.answer[1]})`;
     return (q.prefix || "") + U.txt(q.answer, { dec: q.show === "dec" }) + (q.suffix ? " " + q.suffix : "");
   };
   MQ.answerHTML = (q) => {
     if (q.kind === "mc") return q.choices[q.answer];
+    if (q.kind === "word" || q.kind === "expr") return q.answer;
+    if (q.kind === "num" && q.anyText) return q.anyText;
     if (q.kind === "pt") return `(${q.answer[0]}, ${q.answer[1]})`;
     let h = (q.prefix || "") + U.fmt(q.answer, { dec: q.show === "dec" });
     // show the improper / decimal twin when it helps
@@ -185,8 +229,43 @@
       const p = U.parsePoint(raw);
       return !!p && p[0] === q.answer[0] && p[1] === q.answer[1];
     }
-    const v = U.parse(String(raw).replace(/\$/g, ""));
-    return !!v && U.eq(v, q.answer);
+    if (q.kind === "word") return U.wordOk(q, raw);
+    if (q.kind === "expr") {
+      const e = U.evalExpr(raw);
+      if (!e || !e.ops || !U.eq(e.v, q.value)) return false;
+      const got = U.exprNums(raw);
+      return (q.uses || []).every((n) => got.includes(n));
+    }
+    const v = MQ.readNum(raw);
+    if (!v) return false;
+    if (q.test) return !!q.test(v); // open answers, like "any fraction greater than 1"
+    if (q.range) return U.val(v) >= q.range[0] && U.val(v) <= q.range[1]; // estimates
+    return U.eq(v, q.answer);
+  };
+  // A number typed with or without units: "24", "24 cubic units", "$3.25", "2 1/3 cups", "1,248"
+  MQ.readNum = (raw) => {
+    const s = String(raw || "").replace(/\$/g, "").replace(/(\d),(?=\d{3}(\D|$))/g, "$1").trim();
+    const direct = U.parse(s);
+    if (direct) return direct;
+    const m = s.match(/^\s*(\d[\d,]*\s+\d+\s*\/\s*\d+|\d[\d,]*\s*\/\s*\d+|\d[\d,]*\.\d+|\.\d+|\d[\d,]*)(\s*[a-z].*)?$/i);
+    return m ? U.parse(m[1].replace(/\s*\/\s*/g, "/")) : null;
+  };
+
+  /* ---------------- picture stages ----------------
+     1 "Draw it": draw a labeled model and explain every step
+     2 "Sketch it": drawing optional, explain the steps
+     3 "See it": describe the picture in your head in a sentence or two
+     A skill moves up when its recent explanations are strong, and back down when they slip. */
+  MQ.STAGES = [null,
+    { n: 1, name: "Draw it", tip: "Draw a labeled picture, then explain every step." },
+    { n: 2, name: "Sketch it", tip: "A quick sketch helps. Explain your steps." },
+    { n: 3, name: "See it", tip: "Picture it in your head. Say what you see in a sentence or two." }];
+  MQ.stage = (key) => {
+    const xs = ((state.skills[key] || {}).xs || []);
+    const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    if (xs.length >= 5 && xs.slice(-5).every((x) => x >= 2) && avg(xs.slice(-5)) >= 2.4) return 3;
+    if (xs.length >= 3 && avg(xs.slice(-3)) >= 2) return 2;
+    return 1;
   };
 
   /* ---------------- mastery ---------------- */
@@ -241,6 +320,9 @@
     { id: "fixer", icon: "redo", name: "Mistake Fixer", desc: "Fix every mistake in a fix-it round" },
     { id: "daily5", icon: "bolt", name: "Warm-up Hero", desc: "Finish 5 daily warm-ups" },
     { id: "master", icon: "trophy", name: "Unit Master", desc: "2+ stars on every level of a unit" },
+    { id: "explain1", icon: "chat", name: "Show Your Thinking", desc: "Explain your first problem" },
+    { id: "explain3", icon: "bulb", name: "Crystal Clear", desc: "Get 3 out of 3 on an explanation" },
+    { id: "explain10", icon: "book", name: "Math Explainer", desc: "Write 10 explanations that score 2 or more" },
   ];
   MQ.checkBadges = (ctx = {}) => {
     const got = [];
@@ -260,16 +342,20 @@
     if (MQ.currentStreak() >= 7) give("streak7");
     if (ctx.fixedAll) give("fixer");
     if (state.dailyCount >= 5) give("daily5");
+    const x = state.explain || {};
+    if (x.n >= 1) give("explain1");
+    if (x.clear >= 1) give("explain3");
+    if (x.good >= 10) give("explain10");
     return got;
   };
 
   /* ---------------- quiz builders ---------------- */
   MQ.LEVELS = [
-    { L: 1, name: "Warm-up", n: 10, desc: "Core ideas, small numbers" },
-    { L: 2, name: "Builder", n: 12, desc: "The standard skills" },
-    { L: 3, name: "Challenger", n: 12, desc: "Bigger numbers, more steps" },
-    { L: 4, name: "Expert", n: 12, desc: "Tricky cases and fewer pictures" },
-    { L: 5, name: "Boss", n: 10, desc: "Multi-step word problems" },
+    { L: 1, name: "Warm-up", n: 6, desc: "Core ideas, small numbers" },
+    { L: 2, name: "Builder", n: 8, desc: "The standard skills" },
+    { L: 3, name: "Challenger", n: 8, desc: "Bigger numbers, more steps" },
+    { L: 4, name: "Expert", n: 8, desc: "Tricky cases and fewer pictures" },
+    { L: 5, name: "Boss", n: 6, desc: "Multi-step word problems" },
   ];
 
   // Returns an array of thunks that each produce a fresh question
@@ -298,7 +384,7 @@
     let d = Math.max(s.min, Math.min(s.max, st ? st.d || s.min : s.min));
     let streak = 0;
     const thunks = [];
-    for (let i = 0; i < 10; i++) thunks.push(() => MQ.gen(key, d));
+    for (let i = 0; i < 6; i++) thunks.push(() => MQ.gen(key, d));
     thunks.adapt = (correct) => {
       if (correct) { streak = Math.max(1, streak + 1); if (streak >= 2 && d < s.max) { d++; streak = 0; } }
       else { streak = 0; if (d > s.min) d--; }
@@ -316,7 +402,7 @@
     const skills = units.flatMap((u) => u.skills);
     const weak = skills.filter((s) => { const m = MQ.mastery(s.key); return m != null && m < 0.8; });
     const thunks = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 5; i++) {
       const s = weak.length && i % 2 === 0 ? U.pick(weak) : U.pick(skills);
       const passed = [1, 2, 3, 4, 5].filter((L) => ((MQ.test(s.unit.id, L) || {}).stars || 0) >= 1).length;
       const d = Math.max(s.min, Math.min(s.max, Math.min(4, passed + 1)));

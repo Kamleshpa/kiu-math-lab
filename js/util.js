@@ -108,6 +108,72 @@
     return m ? [+m[1], +m[2]] : null;
   };
 
+  /* ---------- typed (non-number) answers ---------- */
+  // Normalize a typed word answer: lower case, symbols spelled the same way, no filler like "it is" or "the".
+  U.norm = (s) => U.strip(String(s || ""))
+    .replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&")
+    .toLowerCase()
+    .replace(/[“”"'`’.!?]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^(i think |answer:? |the answer is |its |it's |it is |they are |the |an |a )+/, "")
+    .trim();
+  // {kind:"word"}: answer is what we show; accept lists strings, RegExps or tests (fn(norm) -> bool)
+  U.word = (answer, ...accept) => ({ kind: "word", answer, accept: accept.length ? accept : [U.norm(answer)] });
+  const has = (s, words) => words.some((w) => new RegExp(`(^|[^a-z])${w.replace(/[<>=]/g, "\\$&")}([^a-z]|$)`).test(s));
+  // spelling doesn't count: "isoceles", "paralellogram" and "rhombis" are fine (1 slip in 5+ letters, 2 in 8+)
+  U.dist = (a, b) => {
+    const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+    for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][n];
+  };
+  U.sayWord = (s, w) => has(s, [w]) || (w.length >= 5 && s.split(/[^a-z]+/).some((t) => t.length >= 4 && U.dist(t.replace(/(es|s)$/, ""), w) <= (w.length >= 8 ? 2 : 1) || U.dist(t, w) <= (w.length >= 8 ? 2 : 1)));
+  const GT = ["greater", "more", "bigger", "larger", "higher", ">"], LT = ["less", "smaller", "fewer", "lower", "<"], EQ = ["equal", "same", "="];
+  // greater than / less than / equal to (plus a noun to show, e.g. "less than 360")
+  U.cmpWord = (which, than = "") => {
+    const show = { gt: "greater than", lt: "less than", eq: "equal to" }[which] + (than ? ` ${than}` : "");
+    const test = (s) => {
+      const g = has(s, GT) || /^>/.test(s), l = has(s, LT) || /^</.test(s), e = has(s, EQ) || /^=/.test(s);
+      return which === "gt" ? g && !l && !e : which === "lt" ? l && !g && !e : e && !g && !l;
+    };
+    return U.word(show, test);
+  };
+  U.yesNo = (yes) => U.word(yes ? "Yes" : "No", (s) => (yes ? /^(yes|yep|true|always|it is|correct|right)\b/ : /^(no|nope|false|never|not)\b/).test(s));
+  U.trueFalse = (t) => U.word(t ? "True" : "False", (s) => (t ? /^(true|t|yes)\b/ : /^(false|f|no|not true)\b/).test(s));
+  // "between 3 and 4": both whole numbers must appear, in order
+  U.between = (w) => U.word(`${w} and ${w + 1}`, (s) => new RegExp(`(^|\\D)${w}\\D+${w + 1}(\\D|$)`).test(s));
+  // every listed word must appear (any order)
+  U.allWords = (answer, words) => U.word(answer, (s) => words.every((w) => U.sayWord(s, w)));
+  U.wordOk = (q, raw) => {
+    const s = U.norm(raw);
+    if (!s) return false;
+    return q.accept.some((a) => (typeof a === "function" ? a(s) : a instanceof RegExp ? a.test(s) : U.norm(a) === s));
+  };
+
+  // Evaluate a typed arithmetic expression exactly: 12 + 3 × 4, (5+3)*4, 3/4 x 8, 20 ÷ 1/4. Returns {v, ops} or null.
+  U.evalExpr = (raw) => {
+    const s = U.strip(String(raw || "")).replace(/&minus;|−|–/g, "-").replace(/[×xX*·]/g, "*").replace(/÷/g, ":").replace(/\[|\{/g, "(").replace(/\]|\}/g, ")").replace(/,(?=\d{3})/g, "");
+    const toks = s.match(/\d+\.\d+|\.\d+|\d+|[-+*:/()]|\S/g);
+    if (!toks) return null;
+    let i = 0, ops = 0;
+    const peek = () => toks[i];
+    const atom = () => {
+      const t = toks[i++];
+      if (t === "(") { const v = sum(); if (toks[i++] !== ")") throw 0; return v; }
+      if (t && /^\d*\.?\d+$/.test(t)) return U.parse(t);
+      throw 0;
+    };
+    // a/b binds tightest so "20 ÷ 1/4" means 20 ÷ (1/4), the way kids write fractions
+    const frac = () => { let v = atom(); while (peek() === "/") { i++; ops++; const d = atom(); if (!d.n) throw 0; v = U.div(v, d); } return v; };
+    const prod = () => { let v = frac(); while (peek() === "*" || peek() === ":") { const o = toks[i++]; ops++; const b = frac(); if (o === ":" && !b.n) throw 0; v = o === "*" ? U.mul(v, b) : U.div(v, b); } return v; };
+    const sum = () => { let v = prod(); while (peek() === "+" || peek() === "-") { const o = toks[i++]; ops++; const b = prod(); v = o === "+" ? U.add(v, b) : U.sub(v, b); } return v; };
+    try { const v = sum(); if (i !== toks.length) return null; return { v, ops }; } catch (e) { return null; }
+  };
+  // {kind:"expr"}: the kid writes an expression; it must use an operation and have the right value
+  // uses: numbers that must appear (default: every number other than 1 in the model expression)
+  U.exprNums = (s) => (U.strip(String(s)).replace(/,(?=\d{3})/g, "").match(/\d*\.?\d+/g) || []).map(Number);
+  U.expr = (answer, value, uses) => ({ kind: "expr", answer, value: U.toRat(value), uses: uses || U.exprNums(answer).filter((n) => n !== 1) });
+
   /* ---------- question helpers ---------- */
   // Multiple choice: correct html + distractors -> {kind, choices, answer}
   U.mc = (correct, distractors, keepOrder) => {

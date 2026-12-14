@@ -33,17 +33,16 @@
       if (a % b === 0) return quotient(3);
       const t = pick(["expr", "between"]);
       if (t === "expr") {
-        const o = mc(`${a} ${D} ${b}`, [`${b} ${D} ${a}`, `${a} ${X} ${b}`, `${a} &minus; ${b}`, `${b} &minus; ${a}`]);
         return {
-          prompt: `Which expression is equal to ${f(a, b)}?`, ...o,
+          prompt: `Write ${f(a, b)} as a division using the ${D} sign. Then tell a sharing story that matches it.`,
+          ...U.word(`${a} ${D} ${b}`, (s) => new RegExp(`^${a} ?(÷|:|/|divided by) ?${b}( =.*)?$`).test(s)),
           hint: `The fraction bar means "divided by". The top number is divided by the bottom number.`,
           steps: [`${f(a, b)} means ${a} divided into ${b} equal parts.`, `So ${f(a, b)} = <b>${a} ${D} ${b}</b>.`],
         };
       }
       const w = Math.floor(a / b);
-      const choices = U.shuffle([`${w} and ${w + 1}`, `${w + 1} and ${w + 2}`, `${w + 2} and ${w + 3}`, w > 0 ? `${w - 1} and ${w}` : `${w + 3} and ${w + 4}`]);
       return {
-        prompt: `${a} ${D} ${b} is between which two whole numbers?`, kind: "mc", choices, answer: choices.indexOf(`${w} and ${w + 1}`),
+        prompt: `${a} ${D} ${b} is between which two whole numbers? <span class="muted">(Type them like "2 and 3".)</span>`, ...U.between(w),
         hint: `How many groups of ${b} fit into ${a}?`,
         steps: [`${b} ${X} ${w} = ${b * w} and ${b} ${X} ${w + 1} = ${b * (w + 1)}.`, `${a} is between them, so ${a} ${D} ${b} = ${fmt(R(a, b))} is between <b>${w} and ${w + 1}</b>.`],
       };
@@ -109,10 +108,9 @@
   const areaUnit = (d) => {
     const b = ri(2, 5), dd = ri(2, 5);
     if (d >= 3 && Math.random() < 0.4) {
-      const o = mc(`${f(1, b)} ${X} ${f(1, dd)}`, [`${f(1, b)} + ${f(1, dd)}`, `${f(1, b + dd)}`, `${b} ${X} ${dd}`]);
       return {
-        prompt: `Which expression gives the area of the darkest rectangle, in square units?`,
-        visual: V.fracArea(1, b, 1, dd), ...o,
+        prompt: `Write a multiplication expression for the area of the darkest rectangle, in square units.`,
+        visual: V.fracArea(1, b, 1, dd), ...U.expr(`${f(1, b)} ${X} ${f(1, dd)}`, R(1, b * dd)),
         hint: `The darkest rectangle is ${f(1, b)} unit wide and ${f(1, dd)} unit tall. Area = width ${X} height.`,
         steps: [`Area = width ${X} height = <b>${f(1, b)} ${X} ${f(1, dd)}</b> = ${f(1, b * dd)} square unit.`],
       };
@@ -160,8 +158,8 @@
       const b = pick([3, 4, 5, 6]), a = ri(b + 1, 4 * b);
       if (a % b === 0) return word(d);
       return {
-        prompt: `${a} cups of trail mix are split evenly into ${b} bags. Between which two whole numbers is the amount in each bag?`,
-        ...(() => { const w = Math.floor(a / b); const ch = U.shuffle([`${w} and ${w + 1}`, `${w + 1} and ${w + 2}`, `${Math.max(0, w - 1)} and ${Math.max(1, w)}`, `${w + 2} and ${w + 3}`].filter((v, i, s) => s.indexOf(v) === i)); return { kind: "mc", choices: ch, answer: ch.indexOf(`${w} and ${w + 1}`) }; })(),
+        prompt: `${a} cups of trail mix are split evenly into ${b} bags. Between which two whole numbers is the amount in each bag? <span class="muted">(Type them like "2 and 3".)</span>`,
+        ...U.between(Math.floor(a / b)),
         hint: `Each bag gets ${a} ${D} ${b} = ${f(a, b)} cups.`,
         steps: [`${a} ${D} ${b} = ${f(a, b)} = ${fmt(R(a, b))} cups`, `That is between <b>${Math.floor(a / b)} and ${Math.floor(a / b) + 1}</b>.`],
       };
