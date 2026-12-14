@@ -66,12 +66,21 @@
   var subtle = window.crypto && window.crypto.subtle;
   var show = function () { document.body.classList.add("ready"); document.getElementById("gate-pw").focus(); };
 
-  var open = async function (key) {
-    var plain = await subtle.decrypt({ name: "AES-GCM", iv: bytes(P.iv) }, key, bytes(P.data));
-    var html = new TextDecoder().decode(plain);
+  // Replace this page with the app. Wait until this page has finished loading first:
+  // while it is still loading, document.open() is ignored and the app gets added below
+  // the (hidden) password box, leaving a blank gap at the top.
+  var loaded = function () {
+    return document.readyState === "complete" ? Promise.resolve() : new Promise(function (r) { window.addEventListener("load", r, { once: true }); });
+  };
+  var swap = async function (html) {
+    await loaded();
     document.open();
     document.write(html);
     document.close();
+  };
+  var open = async function (key) {
+    var plain = await subtle.decrypt({ name: "AES-GCM", iv: bytes(P.iv) }, key, bytes(P.data));
+    await swap(new TextDecoder().decode(plain));
   };
 
   if (!subtle) {
@@ -110,10 +119,7 @@
           localStorage.setItem(KEY, btoa(String.fromCharCode.apply(null, raw)));
         } catch (_) {}
       }
-      var html = new TextDecoder().decode(plain);
-      document.open();
-      document.write(html);
-      document.close();
+      await swap(new TextDecoder().decode(plain));
     } catch (e) {
       btn.disabled = false;
       btn.textContent = "Open";
