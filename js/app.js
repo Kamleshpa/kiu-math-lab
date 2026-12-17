@@ -103,6 +103,8 @@
   };
   const TUTOR = `You are Cubo, a warm, upbeat math tutor (a friendly cube) for a 9-year-old in a 4th-grade highly capable program who is learning the Illustrative Mathematics Grade 5 curriculum. Use plain words and short sentences. Use the representations IM uses (tape diagrams, area diagrams, number lines, place value charts, unit cubes, layers), described in words. Keep it under 120 words. No LaTeX, no headings, no lists longer than 4 items. You may use **bold** once or twice. Write fractions like 3/4 and mixed numbers like 2 1/3.`;
 
+  MQ.ui = { icon, esc, toast, confetti, sfx, getSample, aiOK: () => aiOK, renderTop: () => renderTop() };
+
   /* ---------------- header ---------------- */
   const renderTop = () => {
     const st = S(), rk = MQ.rank();
@@ -145,6 +147,7 @@
     if (name === "results") return renderResults();
     if (name === "explain") return renderExplain();
     if (name === "parent") return renderParent();
+    if (name === "paper") return MQ.renderPaper();
     renderHome();
   };
 
@@ -205,6 +208,11 @@
           <span class="tlabel">${icon("chat")} Explain it ${st.explain && st.explain.n ? `<span class="pill good">${st.explain.n} done</span>` : `<span class="pill inclass">New</span>`}</span>
           <span class="ttitle">Show your thinking</span>
           <span class="tsub">3 problems. Type the answer, draw a model and explain it in words${st.focus ? ` · Unit ${MQ.unitById(st.focus).n}` : ""}.</span>
+        </button>
+        <button type="button" class="tcard paper" data-go="paper">
+          <span class="tlabel">${icon("long")} Paper practice ${st.paper && st.paper.n ? `<span class="pill good">${st.paper.n} done</span>` : `<span class="pill inclass">New</span>`}</span>
+          <span class="ttitle">3-digit × 2-digit</span>
+          <span class="tsub">Work it with your finger, carries and all, like in your notebook. Cubo checks your paper.</span>
         </button>
       </section>
 
@@ -274,6 +282,7 @@
         <section class="panel"><h2>${icon("trophy")} Test ladder</h2><p class="muted small">Score 80% to unlock the next level. 90% earns 2 stars and 100% earns 3. Questions are new every time.</p><ol class="ladder">${ladder}</ol></section>
       </div>
       ${explainPanel(u)}
+      ${u.id === "u4" ? `<section class="panel xpanel" style="--h:${u.hue}"><div class="sec-head"><h2>${icon("long")} Paper practice</h2><button type="button" class="btn sm primary" data-go="paper">Start</button></div><p class="muted small">3-digit × 2-digit multiplication worked by hand on the screen with the standard algorithm: carries, both rows and the sum. Cubo reads the paper and points to the exact step that slipped.</p></section>` : ""}
       <section class="panel"><h2>${icon("target")} Skill gym</h2><p class="muted small">6 questions on one skill. They get harder when you're right and easier when you're stuck. Every skill starts at <b>Draw it</b>. Strong explanations move it to <b>Sketch it</b>, then <b>See it</b>, where you just picture the model in your head.</p><ul class="gym">${gym}</ul></section>`;
   };
 
@@ -1060,6 +1069,7 @@
         ${exRows ? `<ol class="xreps">${exRows}</ol>` : ""}
         <details><summary>How explanations are scored</summary><ul class="small"><li><b>0</b> no real explanation, or only repeats the answer</li><li><b>1</b> some reasoning, but key steps missing or wrong</li><li><b>2</b> correct reasoning with a gap (a skipped step, a vague "I just knew", an unlabeled drawing)</li><li><b>3</b> clear and complete; numbers tied to what they mean; drawing labeled when asked</li></ul><p class="small muted">Cubo's checker is an AI and can misjudge. Reading his explanations with him, and asking "how do you know?", is the best practice of all.</p></details>
       </section>
+      ${paperReport()}
       <section class="panel"><h2>Recent mistakes</h2>${mistakes ? `<div class="tbl-wrap"><table class="tbl small"><thead><tr><th>When</th><th>Skill</th><th>Question</th><th>Answered</th><th>Correct</th></tr></thead><tbody>${mistakes}</tbody></table></div>` : `<p class="empty">No mistakes recorded yet.</p>`}</section>
       <section class="panel guide"><h2>How this app works</h2>
         <ul>
@@ -1097,6 +1107,20 @@
     const rs = $("[data-reset]"); if (rs) rs.addEventListener("click", () => { resetArm = true; renderParent(); });
     const rn = $("[data-reset-no]"); if (rn) rn.addEventListener("click", () => { resetArm = false; renderParent(); });
     const ry = $("[data-reset-yes]"); if (ry) ry.addEventListener("click", () => { resetArm = false; MQ.resetAll(); toast("Progress erased"); renderParent(); });
+  };
+
+  const paperReport = () => {
+    const p = S().paper;
+    if (!p || !p.n) return `<section class="panel"><h2>Paper practice (3-digit × 2-digit)</h2><p class="empty">Nothing yet. It's on the home screen: your child works the problem by hand on the screen and Cubo reads the paper.</p></section>`;
+    const th = MQ.paperThumbs();
+    const rows = p.recent.slice(0, 10).map((r) => {
+      const img = th[r.id];
+      return `<li class="xrep"><div class="xrep-head"><b>${U.num(r.a)} × ${r.b}</b><span class="pill ${r.first ? "good" : r.ok ? "warn" : "crit"}">${r.first ? "Right first check" : r.ok ? `Fixed after ${r.tries} checks` : "Needed the worked answer"}</span><span class="muted small">${new Date(r.t).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span></div>
+        ${img && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img) ? `<div class="xrep-body"><img src="${img}" alt="Handwritten work for ${r.a} times ${r.b}" class="xrep-img lm-thumb" loading="lazy"></div>` : ""}</li>`;
+    }).join("");
+    return `<section class="panel"><h2>Paper practice (3-digit × 2-digit)</h2>
+      <p class="muted small">${p.n} problem${p.n === 1 ? "" : "s"} · ${p.first} right on the first check (${Math.round((p.first / p.n) * 100)}%) · ${p.right} right in the end · best run ${p.best} in a row. Cubo (Claude) only reads the handwriting; the page itself checks each row and finds the first slip. Handwriting can be misread, so your child can correct what Cubo read. Pictures of the work stay on the device where they were made.</p>
+      <ol class="xreps">${rows}</ol></section>`;
   };
 
   /* ---------------- global events ---------------- */
